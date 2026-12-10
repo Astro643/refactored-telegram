@@ -1,7 +1,7 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto"
-import { readLimitedText, windowLimiter } from "../lib/net.ts"
+import { clientIp, readLimitedText, windowLimiter } from "../lib/net.ts"
 import { auth } from "../lib/auth.ts"
-import { mailConfigured } from "../lib/mail.ts"
+import { escapeHtml, mailConfigured, sendMail } from "../lib/mail.ts"
 import { dailyRunLimit, effectivePlan, planKind } from "../lib/tier.ts"
 import { ping } from "../lib/store.ts"
 import { generateAgentPlan, MAX_PLAN_FILES, parseAgentPlanInput, parseToolsOff, safeUploadName, type AgentPlan, type PlanFile } from "../lib/agent.ts"
@@ -385,7 +385,9 @@ export async function connectorsList(context: { request: Request }) {
   const actor = await actorOrDeny(context.request)
   if (actor instanceof Response) return actor
   const kind = planKindOf(actor)
-  if (actor === "agent" || !kind || !composioEnabled()) return Response.json({ enabled: false, items: [] })
+  if (actor === "agent" || !kind || !composioEnabled()) {
+    return Response.json({ enabled: false, canRequest: false, items: [] })
+  }
   try {
     const composio = await import("../lib/composio.ts")
     const scope = composioScope(kind)
@@ -397,11 +399,50 @@ export async function connectorsList(context: { request: Request }) {
       scope,
       connected: new Set(connections.map((connection) => connection.toolkit.toLowerCase())),
     })
-    return Response.json({ enabled: true, items })
+    return Response.json({ enabled: true, canRequest: kind === "trial", items })
   } catch (error) {
     console.error("connectors list failed:", error)
-    return Response.json({ enabled: false, items: [] })
+    return Response.json({ enabled: false, canRequest: false, items: [] })
   }
+}
+
+export async function connectorRequest(context: { request: Request }) {
+  const actor = await actorOrDeny(context.request)
+  if (actor instanceof Response) return actor
+  if (actor === "agent" || planKindOf(actor) !== "trial") {
+    return Response.json({ detail: "Only Trial accounts can request connectors." }, { status: 403 })
+  }
+
+  const body = await readJson(context.request)
+  if (Object.keys(body).length !== 1 || typeof body.name !== "string") {
+    return Response.json({ detail: "Only a connector name is needed." }, { status: 400 })
+  }
+  const name = body.name.trim().replace(/\s+/g, " ")
+  if (!name || name.length > 80 || /[\u0000-\u001f\u007f]/.test(body.name)) {
+    return Response.json({ detail: "Enter a connector name up to 80 characters." }, { status: 400 })
+  }
+
+  const userKey = `user:${actor.id}`
+  const ipKey = clientIp(context.request)
+  if (
+    connectorRequestByUser.count(userKey) >= CONNECTOR_REQUEST_USER_LIMIT ||
+    connectorRequestByIp.count(ipKey) >= CONNECTOR_REQUEST_IP_LIMIT
+  ) {
+    return Response.json({ detail: "Too many connector requests. Please try again later." }, { status: 429 })
+  }
+  connectorRequestByUser.hit(userKey)
+  connectorRequestByIp.hit(ipKey)
+
+  const sent = await sendMail({
+    to: "JohnTheGuest12345@proton.me",
+    subject: "Trial connector request",
+    html: `<p>Requested connector: <strong>${escapeHtml(name)}</strong></p>`,
+    text: `Requested connector: ${name}`,
+  })
+  if (!sent) {
+    return Response.json({ detail: "Could not send your request right now. Please try again later." }, { status: 503 })
+  }
+  return Response.json({ ok: true })
 }
 
 export async function sessionsList(context: { request: Request }) {
@@ -688,6 +729,10 @@ export async function publicStatus() {
 // Console chat calls the model, so it is metered per account.
 const chatLimiter = windowLimiter(60_000)
 const CHAT_LIMIT = 20
+const connectorRequestByUser = windowLimiter(60 * 60_000)
+const connectorRequestByIp = windowLimiter(60 * 60_000)
+const CONNECTOR_REQUEST_USER_LIMIT = 3
+const CONNECTOR_REQUEST_IP_LIMIT = 10
 
 function chatAllowed(key: string) {
   if (chatLimiter.count(key) >= CHAT_LIMIT) return false

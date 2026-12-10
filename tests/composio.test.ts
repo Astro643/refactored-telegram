@@ -2,7 +2,7 @@ import * as assert from "remix/assert"
 import { describe, it } from "remix/test"
 
 import { parseAgentToolCall, agentToolGuide, PREMIUM_TOOLS } from "../app/lib/agent-tools.ts"
-import { allowedToolkits, composioScope, composioUserId, freeToolkits } from "../app/lib/composio-config.ts"
+import { allowedToolkits, composioScope, composioUserId, freeToolkits, TRIAL_TOOLKITS } from "../app/lib/composio-config.ts"
 import { describeCall, isReadOnlyComposioSlug, requiresApproval, taintsRun } from "../app/lib/tool-rules.ts"
 
 const execute = (slug: string, args: Record<string, unknown> = {}) => ({
@@ -139,18 +139,22 @@ describe("composio config", () => {
     }
   })
 
-  it("scopes plans: Trial defaults to the full catalog, Free to a fixed list", () => {
+  it("scopes Trial to its allowlist and Free to its existing fixed list", () => {
     const toolkits = process.env.COMPOSIO_TOOLKITS
     const free = process.env.COMPOSIO_FREE_TOOLKITS
     try {
       delete process.env.COMPOSIO_TOOLKITS
       delete process.env.COMPOSIO_FREE_TOOLKITS
-      // Trial unset or "*" = open catalog; a comma list restricts it.
-      assert.equal(composioScope("trial"), null)
+      // Trial unset or "*" still means only the 25 curated connectors.
+      assert.deepEqual(composioScope("trial"), TRIAL_TOOLKITS)
+      assert.equal(TRIAL_TOOLKITS.length, 25)
       process.env.COMPOSIO_TOOLKITS = "*"
-      assert.equal(composioScope("trial"), null)
+      assert.deepEqual(composioScope("trial"), TRIAL_TOOLKITS)
       process.env.COMPOSIO_TOOLKITS = "gmail,github"
       assert.deepEqual(composioScope("trial"), ["gmail", "github"])
+      process.env.COMPOSIO_TOOLKITS = "gmail,github,admin_toolkit"
+      assert.deepEqual(composioScope("trial"), ["gmail", "github"])
+      assert.equal(composioScope("operator"), null)
       // Free is always a list — the default safe set, never the open catalog.
       delete process.env.COMPOSIO_TOOLKITS
       assert.deepEqual(composioScope("free"), ["gmail", "googlecalendar", "googledrive", "notion"])

@@ -205,8 +205,7 @@ async function renderSettings(
   if (returned === "failed" && !extra.error) extra = { ...extra, error: "That app could not be connected. Try again." }
   let apps: { toolkit: string; connected: boolean; noAuth?: boolean }[] | null = null
   let appsError = false
-  // Full-catalog plans (Trial by default): the picker's whole Composio catalog, fetched once and cached.
-  // List-scoped plans (Free, or a restricted COMPOSIO_TOOLKITS) get rows for their allowed apps instead.
+  // Trial and Free get rows limited to their respective connector allowlists; the operator may use the full catalog.
   const appActor = accountPlan(user)
   const appScope = composioScope(appActor)
   let appCatalog: { slug: string; name: string }[] | null = null
@@ -302,6 +301,9 @@ export default createController(routes, {
     },
     async connectorsList(context) {
       return serverActions.connectorsList(context)
+    },
+    async connectorRequest(context) {
+      return serverActions.connectorRequest(context)
     },
     async uploadsCreate(context) {
       return serverActions.uploadsCreate(context)

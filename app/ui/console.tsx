@@ -282,6 +282,7 @@ const paletteStyle = css({
     color: "var(--ink)",
     textDecoration: "none",
     background: "var(--surface)",
+    cursor: "pointer",
   },
   "& .cp-conn-btn:hover": { background: "var(--accent-soft)" },
   "& .cp-conn-on": { flex: "none", display: "inline-flex", alignItems: "center", gap: "4px", font: "500 12.5px var(--sans)", color: "var(--emerald)" },
@@ -820,11 +821,16 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
   let plusBtn: HTMLButtonElement | undefined
   let toolsOff = new Set<ToolId>()
   let menuView: "main" | "connectors" = "main"
-  let connectors: { state: "idle" | "loading" | "ready" | "error"; enabled: boolean; items: ConnectorItem[] } = {
+  let connectors: { state: "idle" | "loading" | "ready" | "error"; enabled: boolean; canRequest: boolean; items: ConnectorItem[] } = {
     state: "idle",
     enabled: true,
+    canRequest: false,
     items: [],
   }
+  let connectorRequestPending = ""
+  let connectorRequestMessage = ""
+  let connectorRequestIsError = false
+  const requestedConnectors = new Set<string>()
   let attachments: Attachment[] = []
   let uploading = 0
   let fileInput: HTMLInputElement | undefined
@@ -891,12 +897,12 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     connectors = { ...connectors, state: "loading" }
     refresh()
     try {
-      const r = await api<{ enabled?: boolean; items?: ConnectorItem[] }>("/api/controller/connectors", { signal: handle.signal })
+      const r = await api<{ enabled?: boolean; canRequest?: boolean; items?: ConnectorItem[] }>("/api/controller/connectors", { signal: handle.signal })
       connectors = r.ok
-        ? { state: "ready", enabled: r.data.enabled !== false, items: r.data.items ?? [] }
-        : { state: "error", enabled: true, items: connectors.items }
+        ? { state: "ready", enabled: r.data.enabled !== false, canRequest: r.data.canRequest === true, items: r.data.items ?? [] }
+        : { ...connectors, state: "error" }
     } catch {
-      connectors = { state: "error", enabled: true, items: connectors.items }
+      connectors = { ...connectors, state: "error" }
     }
     refresh()
   }
@@ -904,6 +910,36 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     menuView = "connectors"
     void loadConnectors()
     refresh()
+  }
+  const connectorRequestKey = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase()
+  const requestConnector = async (value: string) => {
+    const name = value.trim().replace(/\s+/g, " ")
+    const key = connectorRequestKey(name)
+    if (!connectors.canRequest || !name || connectorRequestPending || requestedConnectors.has(key)) return
+    connectorRequestPending = key
+    connectorRequestMessage = ""
+    connectorRequestIsError = false
+    refresh()
+    try {
+      const result = await api("/api/controller/connectors/request", {
+        method: "POST",
+        body: { name },
+        signal: handle.signal,
+      })
+      if (!result.ok) {
+        connectorRequestMessage = reason(result, "Could not send the connector request.")
+        connectorRequestIsError = true
+      } else {
+        requestedConnectors.add(key)
+        connectorRequestMessage = `Request sent for ${name}.`
+      }
+    } catch {
+      connectorRequestMessage = "Network error. Please try again."
+      connectorRequestIsError = true
+    } finally {
+      connectorRequestPending = ""
+      refresh()
+    }
   }
 
   const attachFiles = async (list: FileList | null) => {
@@ -2051,35 +2087,50 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     )
   }
 
-  const connectorRow = (item: ConnectorItem, inDrawer = false) => (
-    <div key={item.slug} class={inDrawer ? "cp-conn cp-drawer-connector" : "cp-conn"}>
-      <span class="cp-conn-ic" aria-hidden="true">{item.name.slice(0, 1)}</span>
-      <span class="cp-conn-name">{item.name}</span>
-      {item.connected ? (
-        <span class="cp-conn-on">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M5 12.5l4.5 4.5L19 7.5" />
-          </svg>
-          Connected
-        </span>
-      ) : !item.available ? (
-        <span class="cp-conn-lock">Trial</span>
-      ) : item.noAuth ? (
-        <span class="cp-conn-lock">No sign-in</span>
-      ) : (
-        <a
-          class="cp-conn-btn"
-          href={"/settings/apps/connect?app=" + encodeURIComponent(item.slug)}
-          mix={on("click", closeDrawer)}
-        >
-          Connect
-        </a>
-      )}
-    </div>
-  )
+  const connectorRow = (item: ConnectorItem, inDrawer = false) => {
+    const requestKey = connectorRequestKey(item.name)
+    return (
+      <div key={item.slug} class={inDrawer ? "cp-conn cp-drawer-connector" : "cp-conn"}>
+        <span class="cp-conn-ic" aria-hidden="true">{item.name.slice(0, 1)}</span>
+        <span class="cp-conn-name">{item.name}</span>
+        {item.connected ? (
+          <span class="cp-conn-on">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12.5l4.5 4.5L19 7.5" />
+            </svg>
+            Connected
+          </span>
+        ) : !item.available ? (
+          connectors.canRequest ? (
+            <button
+              class="cp-conn-btn"
+              type="button"
+              disabled={Boolean(connectorRequestPending) || requestedConnectors.has(requestKey)}
+              aria-label={"Request connector: " + item.name}
+              mix={on("click", () => void requestConnector(item.name))}
+            >
+              {requestedConnectors.has(requestKey) ? "Requested" : connectorRequestPending === requestKey ? "Sending…" : "Request"}
+            </button>
+          ) : (
+            <span class="cp-conn-lock">Trial</span>
+          )
+        ) : item.noAuth ? (
+          <span class="cp-conn-lock">No sign-in</span>
+        ) : (
+          <a
+            class="cp-conn-btn"
+            href={"/settings/apps/connect?app=" + encodeURIComponent(item.slug)}
+            mix={on("click", closeDrawer)}
+          >
+            Connect
+          </a>
+        )}
+      </div>
+    )
+  }
 
   const connectorDirectory = (inDrawer = false) => {
-    const query = drawerSearch.trim().toLowerCase()
+    const query = connectorRequestKey(drawerSearch)
     const matches = connectors.items.filter((item) => !query || item.name.toLowerCase().includes(query) || item.slug.includes(query))
     const common = matches.filter((item) => item.common)
     const more = matches.filter((item) => !item.common)
@@ -2103,7 +2154,27 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
               </>
             ) : null}
             {!matches.length && connectors.state === "ready" ? (
-              <p class={inDrawer ? "cp-drawer-empty" : "cp-conn-empty"}>{query ? "No matching connectors." : "No connectors available."}</p>
+              <>
+                <p class={inDrawer ? "cp-drawer-empty" : "cp-conn-empty"}>{query ? "No matching connectors." : "No connectors available."}</p>
+                {connectors.canRequest && query.length <= 80 ? (
+                  <button
+                    class="cp-conn-btn"
+                    type="button"
+                    disabled={Boolean(connectorRequestPending) || requestedConnectors.has(query)}
+                    mix={on("click", () => void requestConnector(drawerSearch))}
+                  >
+                    {requestedConnectors.has(query) ? "Requested" : connectorRequestPending === query ? "Sending…" : `Request “${drawerSearch.trim()}”`}
+                  </button>
+                ) : null}
+                {connectors.canRequest && query.length > 80 ? (
+                  <p class={inDrawer ? "cp-drawer-empty" : "cp-conn-empty"}>Connector names must be 80 characters or fewer.</p>
+                ) : null}
+              </>
+            ) : null}
+            {connectorRequestMessage ? (
+              <p class={inDrawer ? "cp-drawer-status" : "cp-menu-note"} role={connectorRequestIsError ? "alert" : "status"}>
+                {connectorRequestMessage}
+              </p>
             ) : null}
           </>
         ) : null}

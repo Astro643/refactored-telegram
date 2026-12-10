@@ -19,7 +19,7 @@ export interface SettingsPageProps {
   apps: { toolkit: string; connected: boolean; noAuth?: boolean }[] | null
   // Open-access mode only: every toolkit Composio offers, for the connect picker's autocomplete.
   appCatalog?: { slug: string; name: string; noAuth?: boolean }[] | null
-  // True only when the plan may connect any catalog app (Trial open scope); gates the picker.
+  // True only when the connector scope is open to any catalog app; user plans are normally list-scoped.
   appCatalogOpen?: boolean
   appsError?: boolean
   notice?: string
@@ -100,7 +100,7 @@ export function SettingsPage(handle: Handle<SettingsPageProps>) {
               <p>
                 {"Connectors let Controller read and act in your own accounts. It always asks before anything that could change something, such as sending, creating or deleting. Disconnecting removes the sign-in from Composio, the service that holds it."}
               </p>
-              {p.plan === "free" ? <p>{"Free plan includes a few connectors — Trial unlocks the full catalog."}</p> : null}
+              {p.plan === "free" ? <p>{"Free includes a few connectors. Trial includes 25 popular connectors and can request others from the Console."}</p> : null}
               {p.appsError ? <p class="auth-err">{"Could not load your apps right now."}</p> : null}
               <ul class="wl-app-grid">
                 {p.apps.map((app) => {

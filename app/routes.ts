@@ -14,6 +14,7 @@ export const routes = route({
   schedulesList: get("/api/controller/schedules"),
   schedulesDelete: post("/api/controller/schedules/delete"),
   connectorsList: get("/api/controller/connectors"),
+  connectorRequest: post("/api/controller/connectors/request"),
   uploadsCreate: post("/api/controller/uploads"),
   uploadsDelete: post("/api/controller/uploads/delete"),
   discordStatus: get("/api/controller/discord"),

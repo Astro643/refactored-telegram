@@ -4,7 +4,7 @@
 // Rules this file keeps (see also tool-rules.ts, which decides what needs approval):
 //  - The model never picks whose account is used. Every call runs as the signed-in owner of the run
 //    (`composioUserId`) against a connection that is ACTIVE for that owner, found here, not supplied by the model.
-//  - Only apps on the operator's allowlist (COMPOSIO_TOOLKITS) can be connected or used, and a tool is checked
+//  - Only apps on the signed-in plan's allowlist can be connected or used, and a tool is checked
 //    against its real app (Composio's own record of the slug), not against how the model spelled it.
 //  - Output is clipped and handed back as data; the runner marks the run tainted because it is text others wrote.
 //

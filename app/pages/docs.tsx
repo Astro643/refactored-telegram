@@ -66,9 +66,9 @@ export function DocsPage() {
         <h2 id="plans">Plans</h2>
         <ul>
           <li>
-            <b>Trial.</b> Full access for 30 days: deep research, browser automation, the whole connected-apps catalogue, a
-            longer shell timeout and an open sandbox network. It can be claimed once per account. When it ends, your plan
-            resets and you choose again.
+            <b>Trial.</b> Full access for 30 days: deep research, browser automation, 25 popular connected apps (with
+            requests for others available in the Console), a longer shell timeout and an open sandbox network. It can be
+            claimed once per account. When it ends, your plan resets and you choose again.
           </li>
           <li>
             <b>Free.</b> The core tools: Discord actions, web search, HTTP requests,

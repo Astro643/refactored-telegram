@@ -2,6 +2,7 @@ import * as assert from "remix/assert"
 import { describe, it } from "remix/test"
 
 import { COMMON_CONNECTORS, pickConnectors } from "../app/lib/connectors.ts"
+import { TRIAL_TOOLKITS } from "../app/lib/composio-config.ts"
 
 describe("pickConnectors", () => {
   it("shows common apps first in curated order with their state", () => {
@@ -40,5 +41,9 @@ describe("pickConnectors", () => {
 
   it("has no duplicate slugs", () => {
     assert.equal(new Set(COMMON_CONNECTORS.map((app) => app.slug)).size, COMMON_CONNECTORS.length)
+  })
+
+  it("matches the Trial connector allowlist exactly", () => {
+    assert.deepEqual(COMMON_CONNECTORS.map((app) => app.slug), TRIAL_TOOLKITS)
   })
 })

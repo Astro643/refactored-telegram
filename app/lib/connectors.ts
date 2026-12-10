@@ -24,6 +24,7 @@ export const COMMON_CONNECTORS: { slug: string; name: string }[] = [
   { slug: "calendly", name: "Calendly" },
   { slug: "stripe", name: "Stripe" },
   { slug: "figma", name: "Figma" },
+  { slug: "zendesk", name: "Zendesk" },
 ]
 
 export interface ConnectorRow {

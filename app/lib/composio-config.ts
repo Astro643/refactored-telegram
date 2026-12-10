@@ -4,6 +4,33 @@
 // only when a connected-app feature is actually used).
 
 const DEFAULT_FREE_TOOLKITS = ["gmail", "googlecalendar", "googledrive", "notion"]
+export const TRIAL_TOOLKITS = [
+  "gmail",
+  "googlecalendar",
+  "googledrive",
+  "googledocs",
+  "googlesheets",
+  "slack",
+  "notion",
+  "github",
+  "outlook",
+  "one_drive",
+  "microsoft_teams",
+  "linear",
+  "jira",
+  "asana",
+  "trello",
+  "hubspot",
+  "salesforce",
+  "dropbox",
+  "zoom",
+  "airtable",
+  "clickup",
+  "calendly",
+  "stripe",
+  "figma",
+  "zendesk",
+]
 
 export const composioEnabled = () => Boolean(process.env.COMPOSIO_API_KEY)
 
@@ -15,12 +42,12 @@ const parseToolkitList = (raw: string): string[] => {
   return [...new Set(clean)]
 }
 
-// Explicit Trial restriction: COMPOSIO_TOOLKITS names the only slugs Trial may use. Unset or "*"
-// means the whole Composio catalog — there is no fixed default list anymore.
+// COMPOSIO_TOOLKITS can narrow Trial access, but never expand it beyond the curated list.
 export function allowedToolkits(): string[] {
-  const raw = process.env.COMPOSIO_TOOLKITS
-  if (!raw || raw.trim() === "*") return []
-  return parseToolkitList(raw)
+  const raw = process.env.COMPOSIO_TOOLKITS?.trim()
+  if (!raw || raw === "*") return [...TRIAL_TOOLKITS]
+  const configured = new Set(parseToolkitList(raw))
+  return TRIAL_TOOLKITS.filter((slug) => configured.has(slug))
 }
 
 // Free plan scope: COMPOSIO_FREE_TOOLKITS, defaulting to a small safe set (personal productivity —
@@ -35,14 +62,10 @@ export function freeToolkits(): string[] {
 export type ComposioActor = "free" | "trial" | "operator"
 
 // What a plan may connect and use: null = the whole Composio catalog; a list = only those slugs.
-// Trial defaults to the full catalog (COMPOSIO_TOOLKITS="*" or unset; a comma list restricts it).
-// Free is always a fixed list — it can never reach the open catalog.
+// Only the operator can use the full catalog. Trial is capped at its allowlist; Free keeps its own scope.
 export function composioScope(actor: ComposioActor): string[] | null {
-  if (actor !== "free") {
-    const raw = process.env.COMPOSIO_TOOLKITS?.trim()
-    if (!raw || raw === "*") return null
-    return parseToolkitList(raw)
-  }
+  if (actor === "operator") return null
+  if (actor === "trial") return allowedToolkits()
   return freeToolkits()
 }
 
