@@ -76,7 +76,7 @@ export function subagentDelegateBrief(planPrompt: string, instruction: string): 
     "",
     `Job: ${instruction}`,
     "",
-    "Rules: research and inspection tools only — discord_get_guild, discord_list_channels, discord_list_roles, discord_list_members, discord_read_messages, sandbox_web_search, sandbox_exec, sandbox_browse. Never send, edit, delete or change anything (no discord writes, no http_request, no composio_execute). Run the lookups the job needs, then finish.",
+    "Rules: use only tools listed as available in your system instructions. Use research and inspection tools only; never send, edit, delete or change anything. Web search and research do not require Browser. Run the lookups the job needs, then finish.",
     'When done, finish with {"type":"final","answer": ...} — a concise summary of the findings the main agent needs (names, IDs, key facts), under 1200 characters. No prose outside the JSON.',
   ].join("\n");
 }

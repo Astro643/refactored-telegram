@@ -115,6 +115,8 @@ User: "what's the weather in Tokyo tomorrow?"
 User: "how do I invite people to my server?"
 {"type":"answer","answer":"Open your server settings in Discord, go to Invite People, and copy the invite link — anyone with the link can join."}
 
+Live information: when sandbox_web_search is available, use it for current facts; when sandbox_research is available, use it for complex, multi-source research. Both work independently of sandbox_browse. Browser is only needed to open or interact with a particular page. Never say live information requires Browser when a search or research tool is available.
+
 ${guide}
 
 Support facts:
@@ -134,6 +136,8 @@ Every response also carries two memory fields, rewritten each turn:
 
 Example turn after reading channels:
 {"type":"tool","call":{"tool":"discord_send_message","label":"Post welcome","arguments":{"channel_id":"123456789012345678","content":"Welcome!"}},"todos":{"done":["listed channels"],"remaining":["post welcome message"],"blocked":[]},"scratchpad":"#general = 123456789012345678"}
+
+Live information: when sandbox_web_search is available, use it for current facts; when sandbox_research is available, use it for complex, multi-source research. Both work independently of sandbox_browse. Browser is only needed to open or interact with a particular page. Never say live information requires Browser when a search or research tool is available.
 
 ${guide}
 
@@ -285,7 +289,7 @@ export function parseToolsOff(value: unknown): ToolToggle[] {
 
 const TOOLS_OFF_NOTE = (off?: ToolToggle[]) =>
   off?.length
-    ? `\n\nThe user has switched these tools off for this request: ${off.map((id) => TOOL_TOGGLES[id].tool).join(", ")}. Never plan them (and never hand work to a helper if subagent is listed). If the request needs one, return an answer telling them to turn it on from the + menu in the Console.`
+    ? `\n\nThe user has switched these tools off for this request: ${off.map((id) => TOOL_TOGGLES[id].tool).join(", ")}. Never plan them (and never hand work to a helper if subagent is listed). Turning off one tool does not disable related tools: sandbox_browse being off does not disable sandbox_web_search or sandbox_research. Use those when available for live information; only say Browser is needed for a task that specifically requires opening or interacting with a particular page. If the task truly requires a switched-off tool, tell the user to turn it on from the + menu in the Console.`
     : ""
 
 // Steps that use a tool the person switched off. Checked after planning too, because the model can ignore a note.
@@ -298,8 +302,8 @@ const PLAN_NOTE = (plan?: "free" | "full") =>
   plan === undefined
     ? ""
     : plan === "free"
-    ? `\n\nThis user is on the Free plan: sandbox_browse and sandbox_research are not available to them — never plan them. If the request needs browser automation or deep research, return an answer explaining that it requires the Trial plan and they can switch plans on the plan page. sandbox_exec works but is limited to 30-second commands that can only reach package registries and code hosts.`
-    : `\n\nThis user has full tool access: every tool is available, including sandbox_browse. Do not claim any tool is plan-restricted.`;
+    ? `\n\nThis user is on the Free plan: sandbox_browse and sandbox_research are not plan-available to them — never plan them. The Free plan includes sandbox_web_search for live/current facts; use it only if it appears in the available-tools list, and remember it does not require Browser or Trial. If a request specifically needs browser automation or deep research, explain that it requires the Trial plan and they can switch plans on the plan page. sandbox_exec works but is limited to 30-second commands that can only reach package registries and code hosts.`
+    : `\n\nThis user is on the full-access plan, so no tool is restricted by their plan. Still respect the available-tools list and any per-request tool toggles; a tool omitted from the available-tools list must not be used.`;
 
 export async function generateAgentPlan(
   prompt: string,
@@ -385,7 +389,7 @@ export async function generateAgentPlan(
 // final answer and writes it in the same JSON object.
 // Advertised only on full-access plans — the runner enforces the same gate
 // (plus helper quota) when a "delegate" turn actually arrives.
-const DELEGATE_NOTE = `\n\nDelegation: for a chunky research job — comparing several sources, gathering facts across many searches — you may hand it to a helper agent instead of spending your own turns: {"type":"delegate","instruction":string} where instruction is a self-contained brief (what to find, what to return). The helper has research and sandbox tools (search, reads, exec, browse — never writes) and its summary comes back as this step's result. Use it sparingly — only when the job would otherwise take 4 or more of your turns.`;
+const DELEGATE_NOTE = `\n\nDelegation: for a chunky research job — comparing several sources, gathering facts across many searches — you may hand it to a helper agent instead of spending your own turns: {"type":"delegate","instruction":string} where instruction is a self-contained brief (what to find, what to return). The helper gets the available tools listed in its own instructions, inherits this request's tool toggles, and can only read. Web search and research do not require Browser. Use delegation sparingly — only when the job would otherwise take 4 or more of your turns.`;
 
 export async function generateAgentTurn(
   messages: AgentMessage[],

@@ -97,6 +97,14 @@ describe("connected apps in the rest of the rules", () => {
     assert.equal(guide.includes("- sandbox_web_search:"), false)
     assert.ok(guide.includes("- sandbox_browse:"))
   })
+
+  it("keeps live web search and research available when Browser is switched off", () => {
+    const guide = agentToolGuide({ plan: "full", without: ["sandbox_browse"] })
+    assert.ok(guide.includes("- sandbox_web_search: search the current public web"))
+    assert.ok(guide.includes("works independently of sandbox_browse"))
+    assert.ok(guide.includes("- sandbox_research: deep web research through Parallel's task API"))
+    assert.equal(guide.includes("- sandbox_browse:"), false)
+  })
 })
 
 describe("approval card for connected apps", () => {

@@ -402,6 +402,7 @@ async function runAgent(runId: string) {
         agentTurn = await generateAgentTurn(inner.messages, {
           plan: fullAccess() ? "full" : "free",
           memory: { todos: null, scratchpad: "" },
+          off: plan.off,
         })
       } catch {
         break // model failure — fall through to the synthesized summary below

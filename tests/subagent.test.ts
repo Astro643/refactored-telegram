@@ -9,6 +9,7 @@ import {
   SUBAGENT_MAX_TURNS,
   SUBAGENT_MIN_STEPS,
   subagentBrief,
+  subagentDelegateBrief,
   subagentDailyKey,
   subagentLabel,
 } from "../app/lib/subagent.ts"
@@ -65,6 +66,15 @@ describe("subagentBrief", () => {
     assert.ok(brief.includes('"query":"site a pricing"'))
     assert.ok(brief.includes("read-only"))
     assert.ok(brief.includes("type"))
+  })
+})
+
+describe("subagentDelegateBrief", () => {
+  it("uses the available-tool guide and does not imply Browser is required for research", () => {
+    const brief = subagentDelegateBrief("find current product pricing", "Compare the latest prices")
+    assert.ok(brief.includes("only tools listed as available in your system instructions"))
+    assert.ok(brief.includes("Web search and research do not require Browser"))
+    assert.equal(brief.includes("sandbox_browse"), false)
   })
 })
 
