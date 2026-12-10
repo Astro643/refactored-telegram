@@ -62,8 +62,9 @@ export function PrivacyPage() {
             into that request's sandbox. The agent may read them as part of the request.
           </li>
           <li>
-            <b>Generated files.</b> UTF-8 text files the agent exports from a run are stored with that run so you can
-            download them from the Console.
+            <b>Artefacts.</b> Files and links you create, upload, or save from a run are kept in your Artefacts library.
+            Free accounts can store five items using up to 5 MB; Trial accounts can store 250 items using up to 50 MB.
+            Trial users can share individual items with verified Controller accounts, which can view and download them.
           </li>
           <li>
             <b>Schedules.</b> If you create a scheduled run, we store its prompt, cadence, time zone and next-run time
@@ -140,8 +141,8 @@ export function PrivacyPage() {
         <ul>
           <li>
             Finished requests, including their steps, tool outputs and results, are deleted automatically 30 days after
-            they finish. Generated files are deleted with their request. Requests still running or waiting for your
-            approval are kept until they finish.
+            they finish. Run-output copies are deleted with their request; copies saved to Artefacts remain until you
+            delete them. Requests still running or waiting for your approval are kept until they finish.
           </li>
           <li>Expired sessions and expired verification and password-reset tokens are deleted automatically.</li>
           <li>
@@ -166,11 +167,12 @@ export function PrivacyPage() {
 
         <h2>Your choices</h2>
         <p>
-          In Settings you can download the account, Discord connection, schedule, run-history and (when available)
-          connected-app name data we hold about you as a JSON file, download generated files from the Console, delete
-          your request history and its generated files, disconnect your Discord server and connected apps, and delete
-          your account. Deleting your account removes your account details, request history, generated files, schedules,
-          uploads, server connection and sign-in sessions, and removes connected-app authorizations from Composio;
+          In Settings you can download the account, Discord connection, schedules, run history, Artefacts and (when
+          available) connected-app name data we hold about you as a JSON file, download generated files from the Console,
+          delete your request history and its run-output files, manage Artefacts and their shares, disconnect your
+          Discord server and connected apps, and delete your account. Deleting your account removes your account details,
+          request history, Artefacts and shares, schedules, uploads, server connection and sign-in sessions, and removes
+          connected-app authorizations from Composio;
           anything still running is cancelled first.
           You can also stop all Discord activity at any time by removing the bot from your server. For anything
           Settings does not cover, contact us using the details below. Otherwise request history is removed

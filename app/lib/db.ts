@@ -1,10 +1,11 @@
-import { createHmac } from "node:crypto"
+import { createHmac, randomUUID } from "node:crypto"
 import { Pool } from "pg"
 import { and, inList, or, sql } from "remix/data-table"
 import { createPostgresDatabase } from "remix/data-table/postgres"
 
 import { discordConnections, discordLinkCodes, runs, signupAttempts } from "../data/tables.ts"
-import { TRIAL_DAYS } from "./tier.ts"
+import { artifactLimitsForPlan, ArtifactQuotaError, type ArtifactKind, type ArtifactSource } from "./artifacts.ts"
+import { planKind, TRIAL_DAYS } from "./tier.ts"
 import { MAX_RUN_OUTPUT_BYTES, MAX_RUN_OUTPUT_FILES } from "./run-output.ts"
 
 // Prisma Postgres' pooled connection (pooled.db.prisma.io) is PgBouncer in transaction mode, so session state
@@ -191,6 +192,33 @@ const DDL = [
     )
   `,
   `    CREATE INDEX IF NOT EXISTS run_outputs_run_idx ON run_outputs (run_id, user_id)`,
+  `    CREATE TABLE IF NOT EXISTS artifacts (
+      id text PRIMARY KEY,
+      owner_user_id text NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+      name text NOT NULL,
+      kind text NOT NULL CHECK (kind IN ('app', 'document', 'file', 'image', 'link', 'presentation')),
+      source text NOT NULL CHECK (source IN ('created', 'uploaded')),
+      mime_type text,
+      size integer NOT NULL DEFAULT 0,
+      url text,
+      content bytea,
+      source_run_id text,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now(),
+      CHECK ((kind = 'link' AND url IS NOT NULL AND content IS NULL) OR
+        (kind <> 'link' AND url IS NULL AND content IS NOT NULL))
+    )
+  `,
+  `CREATE INDEX IF NOT EXISTS artifacts_owner_created_idx ON artifacts (owner_user_id, created_at DESC)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS artifacts_run_source_idx ON artifacts (source_run_id, name) WHERE source_run_id IS NOT NULL`,
+  `    CREATE TABLE IF NOT EXISTS artifact_shares (
+      artifact_id text NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+      shared_with text NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (artifact_id, shared_with)
+    )
+  `,
+  `CREATE INDEX IF NOT EXISTS artifact_shares_recipient_idx ON artifact_shares (shared_with, created_at DESC)`,
   `    CREATE TABLE IF NOT EXISTS gate_served (
       gate text NOT NULL,
       user_id text NOT NULL,
@@ -312,6 +340,187 @@ export async function pendingUploads(userId: string, ids: string[]): Promise<Upl
   `)
 }
 
+export interface ArtifactItem {
+  id: string
+  name: string
+  kind: ArtifactKind
+  source: ArtifactSource
+  mime_type: string | null
+  size: number
+  url: string | null
+  owner_user_id: string
+  owner_name: string
+  created_at: Date
+}
+
+export async function listArtifacts(
+  userId: string,
+  filter: "all" | "created" | "uploaded" | "shared",
+  search: string,
+  ownLimit: number,
+): Promise<ArtifactItem[]> {
+  return select<ArtifactItem>(sql`
+    WITH own_ranked AS (
+      SELECT id, row_number() OVER (ORDER BY created_at DESC, id DESC) AS owner_rank
+      FROM artifacts WHERE owner_user_id = ${userId}
+    )
+    SELECT a.id, a.name, a.kind, a.source, a.mime_type, a.size, a.url, a.owner_user_id,
+      owner.name AS owner_name, a.created_at
+    FROM artifacts a
+    LEFT JOIN own_ranked ranked ON ranked.id = a.id
+    LEFT JOIN artifact_shares share
+      ON share.artifact_id = a.id AND share.shared_with = ${userId}
+    JOIN "user" owner ON owner.id = a.owner_user_id
+    WHERE ((a.owner_user_id = ${userId} AND ranked.owner_rank <= ${ownLimit}) OR share.shared_with = ${userId})
+      AND (
+        ${filter === "all"}
+        OR (${filter === "created"} AND a.owner_user_id = ${userId} AND a.source = 'created')
+        OR (${filter === "uploaded"} AND a.owner_user_id = ${userId} AND a.source = 'uploaded')
+        OR (${filter === "shared"} AND share.shared_with = ${userId} AND a.owner_user_id <> ${userId})
+      )
+      AND (
+        ${search} = ''
+        OR position(lower(${search}) in lower(a.name)) > 0
+        OR position(lower(${search}) in lower(COALESCE(a.url, ''))) > 0
+      )
+    ORDER BY a.created_at DESC
+  `)
+}
+
+export interface ArtifactContent extends ArtifactItem {
+  content: Buffer | null
+}
+
+export async function getArtifactForUser(id: string, userId: string, ownLimit: number): Promise<ArtifactContent | null> {
+  const rows = await select<ArtifactContent>(sql`
+    WITH own_ranked AS (
+      SELECT id, row_number() OVER (ORDER BY created_at DESC, id DESC) AS owner_rank
+      FROM artifacts WHERE owner_user_id = ${userId}
+    )
+    SELECT a.id, a.name, a.kind, a.source, a.mime_type, a.size, a.url, a.owner_user_id,
+      owner.name AS owner_name, a.created_at, a.content
+    FROM artifacts a
+    LEFT JOIN own_ranked ranked ON ranked.id = a.id
+    LEFT JOIN artifact_shares share
+      ON share.artifact_id = a.id AND share.shared_with = ${userId}
+    JOIN "user" owner ON owner.id = a.owner_user_id
+    WHERE a.id = ${id}
+      AND ((a.owner_user_id = ${userId} AND ranked.owner_rank <= ${ownLimit}) OR share.shared_with = ${userId})
+  `)
+  return rows[0] ?? null
+}
+
+export async function createArtifactRecord(input: {
+  id: string
+  userId: string
+  name: string
+  kind: ArtifactKind
+  source: ArtifactSource
+  mimeType: string | null
+  url: string | null
+  content: Buffer | null
+  sourceRunId?: string
+}, limits: { count: number; bytes: number }): Promise<ArtifactItem> {
+  const size = input.content?.byteLength ?? 0
+  return db.transaction(async (tx) => {
+    const ownerRows = (await tx.exec(sql`SELECT id FROM "user" WHERE id = ${input.userId} FOR UPDATE`)) as {
+      rows?: { id: string }[]
+    }
+    if (!ownerRows.rows?.length) throw new Error("Account not found.")
+    let replacing = false
+    if (input.sourceRunId !== undefined) {
+      const existingRows = (await tx.exec(sql`
+        SELECT id FROM artifacts
+        WHERE owner_user_id = ${input.userId} AND source_run_id = ${input.sourceRunId} AND name = ${input.name}
+      `)) as { rows?: { id: string }[] }
+      replacing = Boolean(existingRows.rows?.length)
+    }
+    const usageRows = (await tx.exec(sql`
+      SELECT count(*)::int AS count, COALESCE(sum(size), 0)::bigint AS bytes
+      FROM artifacts
+      WHERE owner_user_id = ${input.userId}
+        AND NOT (${input.sourceRunId !== undefined} AND source_run_id = ${input.sourceRunId ?? ""} AND name = ${input.name})
+    `)) as { rows?: { count: number; bytes: string | number }[] }
+    const usage = usageRows.rows?.[0] ?? { count: 0, bytes: 0 }
+    if (Number(usage.count) + (replacing ? 0 : 1) > limits.count) {
+      throw new ArtifactQuotaError("Your artifact item limit is reached. Remove an item to add another.", 429)
+    }
+    if (Number(usage.bytes) + size > limits.bytes) {
+      throw new ArtifactQuotaError("Your artifact storage limit is reached. Remove files to add more.", 413)
+    }
+    const saved = (await tx.exec(sql`
+      INSERT INTO artifacts (id, owner_user_id, name, kind, source, mime_type, size, url, content, source_run_id)
+      VALUES (${input.id}, ${input.userId}, ${input.name}, ${input.kind}, ${input.source},
+        ${input.mimeType}, ${size}, ${input.url}, ${input.content}, ${input.sourceRunId ?? null})
+      ON CONFLICT (source_run_id, name) WHERE source_run_id IS NOT NULL
+      DO UPDATE SET kind = EXCLUDED.kind, mime_type = EXCLUDED.mime_type, size = EXCLUDED.size,
+        content = EXCLUDED.content, updated_at = now()
+      RETURNING id, name, kind, source, mime_type, size, url, owner_user_id,
+        (SELECT name FROM "user" WHERE id = owner_user_id) AS owner_name, created_at
+    `)) as { rows?: ArtifactItem[] }
+    if (!saved.rows?.[0]) throw new Error("Could not save artifact.")
+    return saved.rows[0]
+  })
+}
+
+export async function deleteArtifactForOwner(id: string, userId: string): Promise<boolean> {
+  const rows = await select<{ id: string }>(sql`
+    DELETE FROM artifacts WHERE id = ${id} AND owner_user_id = ${userId} RETURNING id
+  `)
+  return rows.length > 0
+}
+
+export async function shareArtifactWithEmail(id: string, ownerId: string, email: string): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const artifactRows = (await tx.exec(sql`
+      SELECT id FROM artifacts WHERE id = ${id} AND owner_user_id = ${ownerId} FOR UPDATE
+    `)) as { rows?: { id: string }[] }
+    if (!artifactRows.rows?.length) return false
+    const recipientRows = (await tx.exec(sql`
+      SELECT id FROM "user"
+      WHERE lower(email) = ${email.toLowerCase()} AND "emailVerified" = true AND id <> ${ownerId}
+    `)) as { rows?: { id: string }[] }
+    const recipientId = recipientRows.rows?.[0]?.id
+    if (!recipientId) return false
+    await tx.exec(sql`
+      INSERT INTO artifact_shares (artifact_id, shared_with)
+      VALUES (${id}, ${recipientId}) ON CONFLICT DO NOTHING
+    `)
+    return true
+  })
+}
+
+export async function unshareArtifactWithEmail(id: string, ownerId: string, email: string): Promise<boolean> {
+  const rows = await select<{ artifact_id: string }>(sql`
+    DELETE FROM artifact_shares share
+    USING artifacts artifact, "user" recipient
+    WHERE share.artifact_id = artifact.id AND share.shared_with = recipient.id
+      AND artifact.id = ${id} AND artifact.owner_user_id = ${ownerId}
+      AND lower(recipient.email) = ${email.toLowerCase()}
+    RETURNING share.artifact_id
+  `)
+  return rows.length > 0
+}
+
+export async function listArtifactShares(id: string, ownerId: string) {
+  return select<{ email: string; name: string; created_at: Date }>(sql`
+    SELECT recipient.email, recipient.name, share.created_at
+    FROM artifact_shares share
+    JOIN artifacts artifact ON artifact.id = share.artifact_id
+    JOIN "user" recipient ON recipient.id = share.shared_with
+    WHERE artifact.id = ${id} AND artifact.owner_user_id = ${ownerId}
+    ORDER BY share.created_at
+  `)
+}
+
+export async function removeArtifactShare(id: string, userId: string): Promise<boolean> {
+  const rows = await select<{ artifact_id: string }>(sql`
+    DELETE FROM artifact_shares WHERE artifact_id = ${id} AND shared_with = ${userId}
+    RETURNING artifact_id
+  `)
+  return rows.length > 0
+}
+
 // Hands a run its files: marks them as belonging to the run (so they are not offered to another one) and returns
 // their contents. Owner-checked, so a plan edited to name someone else's id gets nothing.
 export async function claimUploads(userId: string, runId: string, ids: string[]) {
@@ -339,7 +548,7 @@ export async function saveRunOutput(id: string, runId: string, userId: string, n
   const size = Buffer.byteLength(content)
   if (size > MAX_RUN_OUTPUT_BYTES) throw new RunOutputLimitError("Each output file must be 1 MB or smaller.")
 
-  return db.transaction(async (tx) => {
+  const output = await db.transaction(async (tx) => {
     const ownerRows = (await tx.exec(sql`
       SELECT id FROM runs WHERE id = ${runId} AND user_id = ${userId} FOR UPDATE
     `)) as { rows?: { id: string }[] }
@@ -367,6 +576,32 @@ export async function saveRunOutput(id: string, runId: string, userId: string, n
     `)) as { rows?: RunOutput[] }
     return saved.rows?.[0] ?? { id, name, size }
   })
+
+  const users = await select<{ plan: string | null; trialEndsAt: Date | null }>(sql`
+    SELECT plan, "trialEndsAt" FROM "user" WHERE id = ${userId}
+  `)
+  if (!users[0]) return { ...output, artifact_saved: false }
+  const limits = artifactLimitsForPlan(planKind(users[0]) ?? "free")
+  try {
+    await createArtifactRecord(
+      {
+        id: randomUUID(),
+        userId,
+        name: output.name,
+        kind: "file",
+        source: "created",
+        mimeType: "text/plain",
+        url: null,
+        content: Buffer.from(content),
+        sourceRunId: runId,
+      },
+      limits,
+    )
+    return { ...output, artifact_saved: true }
+  } catch (error) {
+    if (!(error instanceof ArtifactQuotaError)) throw error
+    return { ...output, artifact_saved: false, artifact_error: error.message }
+  }
 }
 
 export async function listRunOutputs(runId: string, userId: string): Promise<RunOutput[]> {
@@ -559,6 +794,8 @@ export interface PersonalExport {
   discord: Record<string, unknown> | null
   schedules: Record<string, unknown>[]
   runs: Record<string, unknown>[]
+  artifacts: Record<string, unknown>[]
+  sharedArtifacts: Record<string, unknown>[]
 }
 
 // Everything stored about one person that they could reasonably ask for. Run state (the raw model conversation) is
@@ -579,7 +816,20 @@ export async function exportPersonalData(userId: string): Promise<PersonalExport
     SELECT id, kind, status, prompt, plan, result, created_at, updated_at
     FROM runs WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 1000
   `)
-  return { account: account[0] ?? null, discord: discord[0] ?? null, schedules, runs: runRows }
+  const artifacts = await select(sql`
+    SELECT id, name, kind, source, mime_type, size, url, source_run_id,
+      encode(content, 'base64') AS content_base64, created_at, updated_at
+    FROM artifacts WHERE owner_user_id = ${userId} ORDER BY created_at DESC
+  `)
+  const sharedArtifacts = await select(sql`
+    SELECT artifact.id, artifact.name, artifact.kind, artifact.source, artifact.mime_type,
+      artifact.size, artifact.url, owner.name AS shared_by, share.created_at AS shared_at
+    FROM artifact_shares share
+    JOIN artifacts artifact ON artifact.id = share.artifact_id
+    JOIN "user" owner ON owner.id = artifact.owner_user_id
+    WHERE share.shared_with = ${userId} ORDER BY share.created_at DESC
+  `)
+  return { account: account[0] ?? null, discord: discord[0] ?? null, schedules, runs: runRows, artifacts, sharedArtifacts }
 }
 
 // Removes the account and everything keyed to it, in one transaction. Sessions and linked login accounts go with
@@ -591,6 +841,8 @@ export async function deleteAccountData(userId: string, email: string): Promise<
     await tx.exec(sql`DELETE FROM schedules WHERE user_id = ${userId}`)
     await tx.exec(sql`DELETE FROM sandbox_usage WHERE user_id = ${userId}`)
     await tx.exec(sql`DELETE FROM run_uploads WHERE user_id = ${userId}`)
+    await tx.exec(sql`DELETE FROM artifact_shares WHERE shared_with = ${userId}`)
+    await tx.exec(sql`DELETE FROM artifacts WHERE owner_user_id = ${userId}`)
     // Email-verification and password-reset tokens: keyed by the address or carrying the user id.
     await tx.exec(sql`DELETE FROM verification WHERE identifier = ${email} OR value = ${userId}`)
     await tx.exec(sql`DELETE FROM "user" WHERE id = ${userId}`)

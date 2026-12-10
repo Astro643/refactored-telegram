@@ -9,12 +9,22 @@ import { announceLink, discordConfigured, fetchBotGuild, inviteUrl, normalizeCod
 import { PREMIUM_TOOLS } from "../lib/agent-tools.ts"
 import { appsForPlanning, composioEnabled, composioScope } from "../lib/composio-config.ts"
 import { pickConnectors } from "../lib/connectors.ts"
+import {
+  ArtifactInputError,
+  ArtifactQuotaError,
+  artifactKindFromFile,
+  artifactLimitsForPlan,
+  MAX_ARTIFACT_TEXT_BYTES,
+  normalizeArtifactMimeType,
+  parseArtifactInput,
+} from "../lib/artifacts.ts"
 import { uploadLimitBytes } from "../lib/upload-limits.ts"
 import { knowledgeFacts } from "../lib/knowledge.ts"
 import { modalGenerateJson, modalLlmEnabled } from "../lib/modal-llm.ts"
 import { fetchGuildEntities } from "../lib/fastlane.ts"
 import {
   consumeLinkCode,
+  createArtifactRecord,
   countPendingUploads,
   countSchedulesFor,
   createRun,
@@ -22,11 +32,15 @@ import {
   createSchedule,
   decideRunApproval,
   deleteDiscordConnection,
+  deleteArtifactForOwner,
   deleteSchedule,
   deleteUpload,
   discordLinkFor,
   getRun,
   getRunOutput,
+  getArtifactForUser,
+  listArtifacts,
+  listArtifactShares,
   listRecentRunSessions,
   listRunOutputs,
   listSchedulesFor,
@@ -37,9 +51,13 @@ import {
   pendingUploads,
   requestRunCancel,
   saveDiscordConnection,
+  shareArtifactWithEmail,
   saveRunOutput,
   saveUpload,
+  unshareArtifactWithEmail,
+  removeArtifactShare,
   type RunRow,
+  type ArtifactItem,
 } from "../lib/db.ts"
 import { MAX_RUN_OUTPUT_BYTES, RunOutputInputError, parseRunOutput } from "../lib/run-output.ts"
 import { nextRunAt, parseSchedule } from "../lib/schedules.ts"
@@ -219,9 +237,9 @@ function formatRun(run: RunRow) {
 
 const MAX_JSON_BYTES = 256 * 1024
 
-async function readJson(request: Request) {
+async function readJson(request: Request, maxBytes = MAX_JSON_BYTES) {
   try {
-    const text = await readLimitedText(request, MAX_JSON_BYTES)
+    const text = await readLimitedText(request, maxBytes)
     const parsed: unknown = text ? JSON.parse(text) : {}
     return (parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}) as Record<string, unknown>
   } catch {
@@ -443,6 +461,253 @@ export async function connectorRequest(context: { request: Request }) {
     return Response.json({ detail: "Could not send your request right now. Please try again later." }, { status: 503 })
   }
   return Response.json({ ok: true })
+}
+
+function artifactDto(item: ArtifactItem, userId: string) {
+  return {
+    id: item.id,
+    name: item.name,
+    kind: item.kind,
+    source: item.source,
+    mimeType: item.mime_type,
+    size: item.size,
+    url: item.url,
+    ownerName: item.owner_user_id === userId ? null : item.owner_name,
+    createdAt: item.created_at,
+  }
+}
+
+function artifactId(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f-]{36}$/i.test(value)
+}
+
+function artifactWriteError(error: unknown, fallback: string) {
+  if (error instanceof ArtifactInputError || error instanceof ArtifactQuotaError) {
+    return Response.json({ detail: error.message }, { status: error.status })
+  }
+  console.error(fallback, error)
+  return Response.json({ detail: fallback }, { status: 503 })
+}
+
+export async function artifactsList(context: { request: Request }) {
+  const actor = await actorOrDeny(context.request)
+  if (actor instanceof Response) return actor
+  const plan = planKindOf(actor)
+  if (actor === "agent" || !plan) return Response.json({ detail: "Artifact libraries require a user account." }, { status: 403 })
+
+  const url = new URL(context.request.url)
+  const filter = url.searchParams.get("filter") ?? "all"
+  const search = (url.searchParams.get("search") ?? "").trim()
+  if (!["all", "created", "uploaded", "shared"].includes(filter)) {
+    return Response.json({ detail: "Choose a valid artifact filter." }, { status: 400 })
+  }
+  if (search.length > 100) return Response.json({ detail: "Artifact search is limited to 100 characters." }, { status: 400 })
+  try {
+    const items = await listArtifacts(actor.id, filter as "all" | "created" | "uploaded" | "shared", search, artifactLimitsForPlan(plan).count)
+    return Response.json(
+      { items: items.map((item) => artifactDto(item, actor.id)) },
+      { headers: { "cache-control": "private, no-store" } },
+    )
+  } catch (error) {
+    console.error("artifact list failed:", error)
+    return Response.json({ detail: "Could not load artifacts right now." }, { status: 503 })
+  }
+}
+
+export async function artifactsCreate(context: { request: Request }) {
+  const actor = await actorOrDeny(context.request)
+  if (actor instanceof Response) return actor
+  const plan = planKindOf(actor)
+  if (actor === "agent" || !plan) return Response.json({ detail: "Artifact libraries require a user account." }, { status: 403 })
+
+  try {
+    const input = parseArtifactInput(await readJson(context.request, MAX_ARTIFACT_TEXT_BYTES + 16 * 1024))
+    const item = await createArtifactRecord(
+      {
+        id: randomUUID(),
+        userId: actor.id,
+        name: input.name,
+        kind: input.kind,
+        source: "created",
+        mimeType: input.mimeType ?? null,
+        url: input.url ?? null,
+        content: input.content === undefined ? null : Buffer.from(input.content, "utf8"),
+      },
+      artifactLimitsForPlan(plan),
+    )
+    return Response.json({ item: artifactDto(item, actor.id) })
+  } catch (error) {
+    return artifactWriteError(error, "Could not create this artifact right now.")
+  }
+}
+
+export async function artifactsUpload(context: { request: Request }) {
+  const actor = await actorOrDeny(context.request)
+  if (actor instanceof Response) return actor
+  const plan = planKindOf(actor)
+  if (actor === "agent" || !plan) return Response.json({ detail: "Artifact libraries require a user account." }, { status: 403 })
+
+  const maxBytes = uploadLimitBytes(plan)
+  const length = Number(context.request.headers.get("content-length"))
+  if (!Number.isFinite(length) || length <= 0 || length > maxBytes + 64 * 1024) {
+    return Response.json({ detail: `Files can be at most ${maxBytes / (1024 * 1024)} MB.` }, { status: 413 })
+  }
+  const form = await context.request.formData().catch(() => null)
+  const file = form?.get("file")
+  if (!(file instanceof File)) return Response.json({ detail: "Choose a file to upload." }, { status: 400 })
+  if (file.size === 0) return Response.json({ detail: "That file is empty." }, { status: 400 })
+  if (file.size > maxBytes) return Response.json({ detail: `Files can be at most ${maxBytes / (1024 * 1024)} MB.` }, { status: 413 })
+
+  try {
+    const name = safeUploadName(file.name)
+    const mimeType = normalizeArtifactMimeType(file.type)
+    const item = await createArtifactRecord(
+      {
+        id: randomUUID(),
+        userId: actor.id,
+        name,
+        kind: artifactKindFromFile(mimeType, name),
+        source: "uploaded",
+        mimeType,
+        url: null,
+        content: Buffer.from(await file.arrayBuffer()),
+      },
+      artifactLimitsForPlan(plan),
+    )
+    return Response.json({ item: artifactDto(item, actor.id) })
+  } catch (error) {
+    return artifactWriteError(error, "Could not upload this artifact right now.")
+  }
+}
+
+export async function artifactDownload(context: { request: Request; params: { id: string } }) {
+  const actor = await actorOrDeny(context.request)
+  if (actor instanceof Response) return actor
+  const plan = planKindOf(actor)
+  if (actor === "agent" || !plan) return Response.json({ detail: "Artifact libraries require a user account." }, { status: 403 })
+  if (!artifactId(context.params.id)) return Response.json({ detail: "Artifact not found." }, { status: 404 })
+
+  try {
+    const item = await getArtifactForUser(context.params.id, actor.id, artifactLimitsForPlan(plan).count)
+    if (!item || !item.content || item.kind === "link") {
+      return Response.json({ detail: "Artifact file not found." }, { status: 404 })
+    }
+    return new Response(Uint8Array.from(item.content), {
+      headers: {
+        "content-type": normalizeArtifactMimeType(item.mime_type),
+        "content-disposition": `attachment; filename="${safeUploadName(item.name)}"`,
+        "content-length": String(item.size),
+        "cache-control": "private, no-store",
+        "x-content-type-options": "nosniff",
+      },
+    })
+  } catch (error) {
+    console.error("artifact download failed:", error)
+    return Response.json({ detail: "Could not download this artifact right now." }, { status: 503 })
+  }
+}
+
+export async function artifactsDelete(context: { request: Request }) {
+  const actor = await actorOrDeny(context.request)
+  if (actor instanceof Response) return actor
+  if (actor === "agent") return Response.json({ detail: "Artifact libraries require a user account." }, { status: 403 })
+  const body = await readJson(context.request)
+  if (Object.keys(body).length !== 1 || !artifactId(body.id)) {
+    return Response.json({ detail: "Choose an artifact to delete." }, { status: 400 })
+  }
+  try {
+    if (!(await deleteArtifactForOwner(body.id, actor.id))) {
+      return Response.json({ detail: "Artifact not found." }, { status: 404 })
+    }
+    return Response.json({ ok: true })
+  } catch (error) {
+    console.error("artifact delete failed:", error)
+    return Response.json({ detail: "Could not delete this artifact right now." }, { status: 503 })
+  }
+}
+
+export async function artifactsShare(context: { request: Request }) {
+  const actor = await actorOrDeny(context.request)
+  if (actor instanceof Response) return actor
+  if (actor === "agent" || planKindOf(actor) !== "trial") {
+    return Response.json({ detail: "Sharing artifacts is available on Trial." }, { status: 403 })
+  }
+  const body = await readJson(context.request)
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : ""
+  if (
+    Object.keys(body).length !== 2 ||
+    !artifactId(body.id) ||
+    email.length > 254 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+  ) {
+    return Response.json({ detail: "Enter an artifact and a valid teammate email." }, { status: 400 })
+  }
+  try {
+    if (!(await shareArtifactWithEmail(body.id, actor.id, email))) {
+      return Response.json({ detail: "Artifact or verified teammate account not found." }, { status: 404 })
+    }
+    return Response.json({ ok: true })
+  } catch (error) {
+    console.error("artifact share failed:", error)
+    return Response.json({ detail: "Could not share this artifact right now." }, { status: 503 })
+  }
+}
+
+export async function artifactsUnshare(context: { request: Request }) {
+  const actor = await actorOrDeny(context.request)
+  if (actor instanceof Response) return actor
+  if (actor === "agent" || planKindOf(actor) !== "trial") {
+    return Response.json({ detail: "Sharing artifacts is available on Trial." }, { status: 403 })
+  }
+  const body = await readJson(context.request)
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : ""
+  if (Object.keys(body).length !== 2 || !artifactId(body.id) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return Response.json({ detail: "Choose an artifact and teammate to remove." }, { status: 400 })
+  }
+  try {
+    if (!(await unshareArtifactWithEmail(body.id, actor.id, email))) {
+      return Response.json({ detail: "Artifact share not found." }, { status: 404 })
+    }
+    return Response.json({ ok: true })
+  } catch (error) {
+    console.error("artifact unshare failed:", error)
+    return Response.json({ detail: "Could not update artifact sharing right now." }, { status: 503 })
+  }
+}
+
+export async function artifactsShares(context: { request: Request; params: { id: string } }) {
+  const actor = await actorOrDeny(context.request)
+  if (actor instanceof Response) return actor
+  if (actor === "agent" || planKindOf(actor) !== "trial") {
+    return Response.json({ detail: "Sharing artifacts is available on Trial." }, { status: 403 })
+  }
+  if (!artifactId(context.params.id)) return Response.json({ detail: "Artifact not found." }, { status: 404 })
+  try {
+    const shares = await listArtifactShares(context.params.id, actor.id)
+    return Response.json({ shares }, { headers: { "cache-control": "private, no-store" } })
+  } catch (error) {
+    console.error("artifact shares lookup failed:", error)
+    return Response.json({ detail: "Could not load artifact sharing right now." }, { status: 503 })
+  }
+}
+
+export async function artifactsRemoveShared(context: { request: Request }) {
+  const actor = await actorOrDeny(context.request)
+  if (actor instanceof Response) return actor
+  if (actor === "agent") return Response.json({ detail: "Artifact libraries require a user account." }, { status: 403 })
+  const body = await readJson(context.request)
+  if (Object.keys(body).length !== 1 || !artifactId(body.id)) {
+    return Response.json({ detail: "Choose a shared artifact to remove." }, { status: 400 })
+  }
+  try {
+    if (!(await removeArtifactShare(body.id, actor.id))) {
+      return Response.json({ detail: "Shared artifact not found." }, { status: 404 })
+    }
+    return Response.json({ ok: true })
+  } catch (error) {
+    console.error("shared artifact removal failed:", error)
+    return Response.json({ detail: "Could not remove this shared artifact right now." }, { status: 503 })
+  }
 }
 
 export async function sessionsList(context: { request: Request }) {

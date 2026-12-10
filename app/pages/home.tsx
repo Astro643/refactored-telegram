@@ -48,7 +48,7 @@ const CAPABILITIES = [
   ],
   [
     "Your own apps",
-    "Connect mail, calendar, drive and notes, or the full catalog on Trial, and let a run read and act inside them. Reads go straight through; anything that writes asks you first.",
+    "Connect mail, calendar, drive and notes from your plan's connector list, and let a run read and act inside them. Reads go straight through; anything that writes asks you first.",
   ],
   [
     "Scheduled runs",

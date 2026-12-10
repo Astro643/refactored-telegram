@@ -67,15 +67,16 @@ export function DocsPage() {
         <ul>
           <li>
             <b>Trial.</b> Full access for 30 days: deep research, browser automation, 25 popular connected apps (with
-            requests for others available in the Console), a longer shell timeout and an open sandbox network. It can be
-            claimed once per account. When it ends, your plan resets and you choose again.
+            requests for others available in the Console), and Artefacts for up to 250 items or 50 MB. Trial users can
+            share Artefacts with verified Controller accounts. It can be claimed once per account; when it ends, your
+            plan resets and you choose again.
           </li>
           <li>
             <b>Free.</b> The core tools: Discord actions, web search, HTTP requests,
-            connected apps (Gmail, Google Calendar, Google Drive and Notion), and Code in an isolated sandbox. Shell
-            commands are limited to 30 seconds, and the sandbox can only reach package registries and code hosts (npm,
-            PyPI, GitHub, Debian and Ubuntu mirrors). No browser automation or deep-research reports, and a daily limit on
-            runs (10 per 24 hours by default).
+            connected apps (Gmail, Google Calendar, Google Drive and Notion), and Code in an isolated sandbox. Free can
+            keep up to five Artefacts using 5 MB of storage. Shell commands are limited to 30 seconds, and the sandbox
+            can only reach package registries and code hosts (npm, PyPI, GitHub, Debian and Ubuntu mirrors). No browser
+            automation or deep-research reports, and a daily limit on runs (10 per 24 hours by default).
           </li>
         </ul>
         <p>
@@ -96,7 +97,8 @@ export function DocsPage() {
         <p>
           Cowork can also return downloadable UTF-8 text files created in Code. Ask it to create a file and export it
           with <code>controller-export path/to/file</code>; each run can return up to five files, 1 MB each. Outputs
-          stay with the request and are removed when you delete its history or after 30 days.
+          stay with the request and are removed when you delete its history or after 30 days. When an output is saved
+          to Artefacts, that copy remains in your library independently of run history.
         </p>
 
         <h2 id="statuses">Request statuses</h2>

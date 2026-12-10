@@ -305,6 +305,33 @@ export default createController(routes, {
     async connectorRequest(context) {
       return serverActions.connectorRequest(context)
     },
+    async artifactsList(context) {
+      return serverActions.artifactsList(context)
+    },
+    async artifactsCreate(context) {
+      return serverActions.artifactsCreate(context)
+    },
+    async artifactsUpload(context) {
+      return serverActions.artifactsUpload(context)
+    },
+    async artifactsDelete(context) {
+      return serverActions.artifactsDelete(context)
+    },
+    async artifactDownload(context) {
+      return serverActions.artifactDownload(context)
+    },
+    async artifactsShare(context) {
+      return serverActions.artifactsShare(context)
+    },
+    async artifactsUnshare(context) {
+      return serverActions.artifactsUnshare(context)
+    },
+    async artifactsShares(context) {
+      return serverActions.artifactsShares(context)
+    },
+    async artifactsRemoveShared(context) {
+      return serverActions.artifactsRemoveShared(context)
+    },
     async uploadsCreate(context) {
       return serverActions.uploadsCreate(context)
     },
