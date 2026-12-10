@@ -16,7 +16,7 @@ export function TermsPage() {
       </div>
 
       <div class="prose">
-        <p class="updated">Last updated: December 3, 2026</p>
+        <p class="updated">Last updated: December 10, 2026</p>
 
         <h2>Agreement</h2>
         <p>
@@ -28,7 +28,8 @@ export function TermsPage() {
         <p>
           The Service is for people who are authorised to manage the Discord server it is connected to. You must follow
           Discord's Terms of Service and Community Guidelines, and you must be old enough to use Discord. You are
-          responsible for your account and for keeping your password secure.
+          responsible for your account and for keeping your password secure. To limit abuse, no more than three
+          accounts may be created from the same network in any 24-hour period.
         </p>
 
         <h2>What the Service does</h2>
@@ -37,15 +38,20 @@ export function TermsPage() {
           plan one step at a time. On your Discord server it can create, rename and delete channels and roles, change
           role and channel permissions, add and remove member roles, read and send messages, and kick, ban and unban
           members. It can also search the web, make HTTP requests and run shell commands in an isolated sandbox, and on
-          the Trial plan it can use a headless browser.
+          the Trial plan it can use a headless browser. You can attach up to five text files to a request; the agent
+          reads them from its sandbox when needed. The agent can return up to five downloadable UTF-8 text files per
+          request, up to 1 MB each. The Console lets you switch supported tools off for an individual request; those
+          choices apply to that request.
         </p>
 
         <h2>Plans</h2>
         <p>
-          The Trial plan gives full access for 30 days and can be claimed once per account. The Free plan has the core
-          tools, including a restricted sandbox shell (30-second commands, and network access limited to package registries
-          and code hosts), but no browser automation, and a daily limit on runs. When a trial ends, your plan resets
-          and you choose again. We may change plans, limits or pricing, and we may add paid plans in the future.
+          The Trial plan gives full access for 30 days and can be claimed once per account, including text-file uploads
+          up to 10 MB per file. The Free plan includes web search, Code in a restricted sandbox (30-second commands
+          with network access limited to package registries and code hosts), and text-file uploads up to 1 MB per file,
+          but no browser automation. Both plans allow up to five attached files per request; Free also has a daily run
+          limit shown in the Service. When a trial ends, your plan resets and you choose again. We may change plans,
+          limits or pricing, and we may add paid plans in the future.
         </p>
 
         <h2>Your responsibility</h2>
@@ -54,6 +60,7 @@ export function TermsPage() {
           <li>Some actions cannot be undone, including deleting channels and roles and removing members. Cancelling a request does not undo steps that already ran.</li>
           <li>The AI can misunderstand a request or make mistakes. Read the summary, review every approval prompt, and check the results.</li>
           <li>The agent reads web pages, messages and other outside content that it does not control. Treat anything it reports from such sources with care.</li>
+          <li>You may only attach files you are allowed to share. Do not upload secrets or information you do not want processed in the run's sandbox.</li>
         </ul>
 
         <h2>Acceptable use</h2>

@@ -101,3 +101,17 @@ export async function modalTerminate(name: string) {
   const found = await modalFindRunning(name)
   if (found) await found.terminate().catch(() => {})
 }
+
+// Writes one text file into a running sandbox. The content goes in on stdin (an argument would hit the OS limit on a
+// large file), and the path is passed as an argument so it never needs shell quoting.
+export async function modalWriteFile(sandbox: ModalSandbox, path: string, content: string): Promise<boolean> {
+  const proc = await sandbox.exec(["bash", "-c", 'mkdir -p "$(dirname "$1")" && cat > "$1"', "bash", path], {
+    timeoutMs: 30_000,
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  const writer = proc.stdin.getWriter()
+  await writer.write(content)
+  await writer.close()
+  return (await proc.wait().catch(() => -1)) === 0
+}

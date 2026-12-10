@@ -5,6 +5,7 @@ import { createPostgresDatabase } from "remix/data-table/postgres"
 
 import { discordConnections, discordLinkCodes, runs, signupAttempts } from "../data/tables.ts"
 import { TRIAL_DAYS } from "./tier.ts"
+import { MAX_RUN_OUTPUT_BYTES, MAX_RUN_OUTPUT_FILES } from "./run-output.ts"
 
 // Prisma Postgres' pooled connection (pooled.db.prisma.io) is PgBouncer in transaction mode, so session state
 // such as prepared statements does not carry over between queries (pg only prepares when a query is named, and
@@ -165,6 +166,31 @@ const DDL = [
       PRIMARY KEY (gate, run_id)
     )
   `,
+  // Text files a person attached to a task. They wait here between the preview and the run, are copied into the run's
+  // sandbox, and are deleted when the run finishes (or after two hours if it never starts).
+  `    CREATE TABLE IF NOT EXISTS run_uploads (
+      id text PRIMARY KEY,
+      user_id text NOT NULL,
+      name text NOT NULL,
+      size integer NOT NULL,
+      content text NOT NULL,
+      run_id text,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `,
+  `    CREATE INDEX IF NOT EXISTS run_uploads_user_idx ON run_uploads (user_id)`,
+  `    CREATE TABLE IF NOT EXISTS run_outputs (
+      id text PRIMARY KEY,
+      run_id text NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      user_id text NOT NULL,
+      name text NOT NULL,
+      size integer NOT NULL,
+      content text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      UNIQUE (run_id, name)
+    )
+  `,
+  `    CREATE INDEX IF NOT EXISTS run_outputs_run_idx ON run_outputs (run_id, user_id)`,
   `    CREATE TABLE IF NOT EXISTS gate_served (
       gate text NOT NULL,
       user_id text NOT NULL,
@@ -180,7 +206,6 @@ export async function initDb() {
 
 const SIGNUP_IP_LIMIT = 3
 
-// Only a keyed hash of the IP is stored, never the address itself.
 const ipKey = (ip: string) =>
   createHmac("sha256", process.env.BETTER_AUTH_SECRET ?? "dev-only-insecure-secret-do-not-use-in-prod")
     .update(ip)
@@ -244,11 +269,120 @@ export async function purgeStale() {
   await db.exec(sql`DELETE FROM sandbox_usage WHERE day < current_date - 7`)
   // Gate leases orphaned by a crash are reaped by lazy expiry anyway; this bounds the tables.
   await db.exec(sql`DELETE FROM gate_holders WHERE last_touch < now() - interval '1 day'`)
+  await db.exec(sql`DELETE FROM run_uploads WHERE created_at < now() - interval '2 hours'`)
   await db.exec(sql`
     DELETE FROM runs
     WHERE status NOT IN ('processing', 'awaiting_approval')
       AND updated_at < now() - interval '30 days'
   `)
+}
+
+export interface UploadRow {
+  id: string
+  name: string
+  size: number
+}
+
+// At most this many files may wait for a person at once, so attaching cannot grow the table without bound.
+export const MAX_PENDING_UPLOADS = 10
+
+export async function countPendingUploads(userId: string): Promise<number> {
+  const rows = await select<{ n: string }>(sql`SELECT count(*)::text AS n FROM run_uploads WHERE user_id = ${userId} AND run_id IS NULL`)
+  return Number(rows[0]?.n ?? 0)
+}
+
+export async function saveUpload(id: string, userId: string, name: string, content: string) {
+  await db.exec(sql`
+    INSERT INTO run_uploads (id, user_id, name, size, content)
+    VALUES (${id}, ${userId}, ${name}, ${Buffer.byteLength(content)}, ${content})
+  `)
+}
+
+export async function deleteUpload(id: string, userId: string) {
+  await db.exec(sql`DELETE FROM run_uploads WHERE id = ${id} AND user_id = ${userId} AND run_id IS NULL`)
+}
+
+// The person's own files that are still waiting for a run, by id. Anything else is silently left out.
+export async function pendingUploads(userId: string, ids: string[]): Promise<UploadRow[]> {
+  if (!ids.length) return []
+  return select<UploadRow>(sql`
+    SELECT id, name, size FROM run_uploads
+    WHERE user_id = ${userId} AND run_id IS NULL AND id IN ${ids}
+    ORDER BY created_at
+  `)
+}
+
+// Hands a run its files: marks them as belonging to the run (so they are not offered to another one) and returns
+// their contents. Owner-checked, so a plan edited to name someone else's id gets nothing.
+export async function claimUploads(userId: string, runId: string, ids: string[]) {
+  if (!ids.length) return []
+  return select<{ id: string; name: string; content: string }>(sql`
+    UPDATE run_uploads SET run_id = ${runId}
+    WHERE user_id = ${userId} AND id IN ${ids} AND (run_id IS NULL OR run_id = ${runId})
+    RETURNING id, name, content
+  `)
+}
+
+export async function deleteUploadsForRun(runId: string) {
+  await db.exec(sql`DELETE FROM run_uploads WHERE run_id = ${runId}`)
+}
+
+export interface RunOutput {
+  id: string
+  name: string
+  size: number
+}
+
+export class RunOutputLimitError extends Error {}
+
+export async function saveRunOutput(id: string, runId: string, userId: string, name: string, content: string) {
+  const size = Buffer.byteLength(content)
+  if (size > MAX_RUN_OUTPUT_BYTES) throw new RunOutputLimitError("Each output file must be 1 MB or smaller.")
+
+  return db.transaction(async (tx) => {
+    const ownerRows = (await tx.exec(sql`
+      SELECT id FROM runs WHERE id = ${runId} AND user_id = ${userId} FOR UPDATE
+    `)) as { rows?: { id: string }[] }
+    if (!ownerRows.rows?.length) throw new Error("Run not found.")
+
+    const usageRows = (await tx.exec(sql`
+      SELECT count(*) FILTER (WHERE name <> ${name})::int AS count,
+        COALESCE(sum(size) FILTER (WHERE name <> ${name}), 0)::int AS bytes
+      FROM run_outputs WHERE run_id = ${runId}
+    `)) as { rows?: { count: number; bytes: number }[] }
+    const usage = usageRows.rows?.[0]
+    if ((usage?.count ?? 0) >= MAX_RUN_OUTPUT_FILES) {
+      throw new RunOutputLimitError(`A run can export up to ${MAX_RUN_OUTPUT_FILES} files.`)
+    }
+    if ((usage?.bytes ?? 0) + size > MAX_RUN_OUTPUT_FILES * MAX_RUN_OUTPUT_BYTES) {
+      throw new RunOutputLimitError("This run has reached its total output size limit.")
+    }
+
+    const saved = (await tx.exec(sql`
+      INSERT INTO run_outputs (id, run_id, user_id, name, size, content)
+      VALUES (${id}, ${runId}, ${userId}, ${name}, ${size}, ${content})
+      ON CONFLICT (run_id, name) DO UPDATE
+        SET size = EXCLUDED.size, content = EXCLUDED.content, created_at = now()
+      RETURNING id, name, size
+    `)) as { rows?: RunOutput[] }
+    return saved.rows?.[0] ?? { id, name, size }
+  })
+}
+
+export async function listRunOutputs(runId: string, userId: string): Promise<RunOutput[]> {
+  return select<RunOutput>(sql`
+    SELECT id, name, size FROM run_outputs
+    WHERE run_id = ${runId} AND user_id = ${userId}
+    ORDER BY created_at
+  `)
+}
+
+export async function getRunOutput(id: string, runId: string, userId: string) {
+  const rows = await select<RunOutput & { content: string }>(sql`
+    SELECT id, name, size, content FROM run_outputs
+    WHERE id = ${id} AND run_id = ${runId} AND user_id = ${userId}
+  `)
+  return rows[0] ?? null
 }
 
 export interface RunRow {
@@ -433,6 +567,7 @@ export async function deleteAccountData(userId: string, email: string): Promise<
     await tx.exec(sql`DELETE FROM discord_connections WHERE user_id = ${userId}`)
     await tx.exec(sql`DELETE FROM schedules WHERE user_id = ${userId}`)
     await tx.exec(sql`DELETE FROM sandbox_usage WHERE user_id = ${userId}`)
+    await tx.exec(sql`DELETE FROM run_uploads WHERE user_id = ${userId}`)
     // Email-verification and password-reset tokens: keyed by the address or carrying the user id.
     await tx.exec(sql`DELETE FROM verification WHERE identifier = ${email} OR value = ${userId}`)
     await tx.exec(sql`DELETE FROM "user" WHERE id = ${userId}`)

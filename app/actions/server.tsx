@@ -1,18 +1,21 @@
-import { createHash, timingSafeEqual } from "node:crypto"
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto"
 import { readLimitedText, windowLimiter } from "../lib/net.ts"
 import { auth } from "../lib/auth.ts"
 import { mailConfigured } from "../lib/mail.ts"
 import { dailyRunLimit, effectivePlan, planKind } from "../lib/tier.ts"
 import { ping } from "../lib/store.ts"
-import { generateAgentPlan, parseAgentPlanInput, type AgentPlan } from "../lib/agent.ts"
+import { generateAgentPlan, MAX_PLAN_FILES, parseAgentPlanInput, parseToolsOff, safeUploadName, type AgentPlan, type PlanFile } from "../lib/agent.ts"
 import { announceLink, discordConfigured, fetchBotGuild, inviteUrl, normalizeCode } from "../lib/discord.ts"
 import { PREMIUM_TOOLS } from "../lib/agent-tools.ts"
-import { appsForPlanning } from "../lib/composio-config.ts"
+import { appsForPlanning, composioEnabled, composioScope } from "../lib/composio-config.ts"
+import { pickConnectors } from "../lib/connectors.ts"
+import { uploadLimitBytes } from "../lib/upload-limits.ts"
 import { knowledgeFacts } from "../lib/knowledge.ts"
 import { modalGenerateJson, modalLlmEnabled } from "../lib/modal-llm.ts"
 import { fetchGuildEntities } from "../lib/fastlane.ts"
 import {
   consumeLinkCode,
+  countPendingUploads,
   countSchedulesFor,
   createRun,
   createRunWithinLimit,
@@ -20,15 +23,24 @@ import {
   decideRunApproval,
   deleteDiscordConnection,
   deleteSchedule,
+  deleteUpload,
   discordLinkFor,
   getRun,
+  getRunOutput,
+  listRunOutputs,
   listSchedulesFor,
+  RunOutputLimitError,
+  MAX_PENDING_UPLOADS,
   OPERATOR_USER_ID,
   peekLinkCode,
+  pendingUploads,
   requestRunCancel,
   saveDiscordConnection,
+  saveRunOutput,
+  saveUpload,
   type RunRow,
 } from "../lib/db.ts"
+import { MAX_RUN_OUTPUT_BYTES, RunOutputInputError, parseRunOutput } from "../lib/run-output.ts"
 import { nextRunAt, parseSchedule } from "../lib/schedules.ts"
 import { BRIDGE_MAX_CALLS, BRIDGE_TOOLS, bridgeEntry, bridgeTokenOk } from "../lib/run-bridge.ts"
 import { taintsRun } from "../lib/tool-rules.ts"
@@ -276,18 +288,118 @@ export async function agentPreview(context: { request: Request }) {
       ? (await discordLinkFor(userIdOf(actor)).catch(() => null))?.guild_id ?? null
       : null
     const free = planKindOf(actor) === "free"
+    const off = parseToolsOff(body.off)
+    const files = await attachedFiles(actor, body.files)
     const planOpts = {
       discordConnected,
       plan: free ? ("free" as const) : ("full" as const),
+      // Tools switched off in the Console's + menu.
+      off,
+      files,
       // Connected apps belong to a person, so the operator key never gets them; the plan decides the scope.
       apps: actor === "agent" ? undefined : await appsForPlanning(userIdOf(actor), free ? "free" : "trial"),
       guildEntities: guildId ? () => fetchGuildEntities(guildId) : undefined,
     }
     const result = await generateAgentPlan(prompt, planOpts)
+    // The runner enforces both for the whole run, so they travel inside the plan.
+    if (result.type === "plan") {
+      if (off.length) result.off = off
+      if (files.length) result.files = files
+    }
     return agentPlanResponse(result)
   } catch (error) {
     console.error("agent preview failed:", error)
     return Response.json({ detail: "Could not generate agent preview right now." }, { status: 503 })
+  }
+}
+
+// Free and Trial users can attach files; the operator uses the Trial upload limit.
+const canAttachFiles = (actor: SessionUser | "agent") => actor === "agent" || planKindOf(actor) !== null
+
+const uploadPlanFor = (actor: SessionUser | "agent") =>
+  actor === "agent" ? "trial" : (planKindOf(actor) ?? "free")
+
+// The person's own pending files named in a preview request. Ids that are not theirs, or are already used, drop out.
+async function attachedFiles(actor: SessionUser | "agent", raw: unknown): Promise<PlanFile[]> {
+  if (!canAttachFiles(actor) || !Array.isArray(raw)) return []
+  const ids = raw.filter((id): id is string => typeof id === "string" && /^[0-9a-f-]{36}$/.test(id)).slice(0, MAX_PLAN_FILES)
+  const rows = await pendingUploads(userIdOf(actor), ids).catch(() => [])
+  return rows.map((row) => ({ id: row.id, name: safeUploadName(row.name) }))
+}
+
+export async function uploadsCreate(context: { request: Request }) {
+  const actor = await actorOrDeny(context.request)
+  if (actor instanceof Response) return actor
+  if (!canAttachFiles(actor)) {
+    return Response.json({ detail: "File uploads are available on the Free and Trial plans." }, { status: 403 })
+  }
+  const maxUploadBytes = uploadLimitBytes(uploadPlanFor(actor))
+  const sizeLabel = `${maxUploadBytes / (1024 * 1024)} MB`
+  // Checked before the body is read, so an oversized upload is refused without buffering it.
+  const length = Number(context.request.headers.get("content-length"))
+  if (!Number.isFinite(length) || length <= 0 || length > maxUploadBytes + 64 * 1024) {
+    return Response.json({ detail: `Files can be at most ${sizeLabel}.` }, { status: 413 })
+  }
+  const form = await context.request.formData().catch(() => null)
+  const file = form?.get("file")
+  if (!(file instanceof File)) return Response.json({ detail: "Choose a file to attach." }, { status: 400 })
+  if (file.size > maxUploadBytes) return Response.json({ detail: `Files can be at most ${sizeLabel}.` }, { status: 413 })
+  // Text only: valid UTF-8 with no NUL bytes. Binary formats would be garbage inside the sandbox.
+  let text: string
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(await file.arrayBuffer()))
+  } catch {
+    return Response.json({ detail: "Only text files can be attached (for example .txt, .csv, .json, .md, code)." }, { status: 415 })
+  }
+  if (text.includes("\0")) return Response.json({ detail: "Only text files can be attached." }, { status: 415 })
+  if (!text.trim()) return Response.json({ detail: "That file is empty." }, { status: 400 })
+  try {
+    const userId = userIdOf(actor)
+    if ((await countPendingUploads(userId)) >= MAX_PENDING_UPLOADS) {
+      return Response.json({ detail: "Too many files are waiting. Run your task or remove some first." }, { status: 429 })
+    }
+    const id = crypto.randomUUID()
+    const name = safeUploadName(file.name)
+    await saveUpload(id, userId, name, text)
+    return Response.json({ id, name, size: Buffer.byteLength(text) })
+  } catch (error) {
+    console.error("upload failed:", error)
+    return Response.json({ detail: "Could not attach that file right now." }, { status: 503 })
+  }
+}
+
+export async function uploadsDelete(context: { request: Request }) {
+  const actor = await actorOrDeny(context.request)
+  if (actor instanceof Response) return actor
+  const body = await readJson(context.request)
+  if (typeof body.id === "string" && /^[0-9a-f-]{36}$/.test(body.id)) {
+    await deleteUpload(body.id, userIdOf(actor)).catch(() => {})
+  }
+  return Response.json({ ok: true })
+}
+
+// The apps shown in the Console's + menu: the common ones, with whether each is connected and whether the plan may
+// connect it. Connecting itself is the existing /settings/apps/connect link.
+export async function connectorsList(context: { request: Request }) {
+  const actor = await actorOrDeny(context.request)
+  if (actor instanceof Response) return actor
+  const kind = planKindOf(actor)
+  if (actor === "agent" || !kind || !composioEnabled()) return Response.json({ enabled: false, items: [] })
+  try {
+    const composio = await import("../lib/composio.ts")
+    const scope = composioScope(kind)
+    // Only a full-catalog plan needs the catalog (to drop slugs Composio does not carry); a fixed list is already vetted.
+    const catalog = scope === null ? new Set((await composio.toolkitCatalog().catch(() => [])).map((entry) => entry.slug)) : null
+    const connections = await composio.listConnections(actor.id, scope).catch(() => [])
+    const items = pickConnectors({
+      catalog: catalog && catalog.size ? catalog : null,
+      scope,
+      connected: new Set(connections.map((connection) => connection.toolkit.toLowerCase())),
+    })
+    return Response.json({ enabled: true, items })
+  } catch (error) {
+    console.error("connectors list failed:", error)
+    return Response.json({ enabled: false, items: [] })
   }
 }
 
@@ -369,7 +481,7 @@ export async function getStatus(context: { request: Request; params: { id: strin
   // ownedRun has just read the row, so there is no need to query it a second time.
   const run = await ownedRun(context.request, context.params.id)
   if (run instanceof Response) return run
-  return Response.json(formatRun(run))
+  return Response.json({ ...formatRun(run), outputs: await listRunOutputs(run.id, run.user_id) })
 }
 
 const FINAL_RUN_STATUSES = new Set(["completed", "failed", "cancelled"])
@@ -804,4 +916,73 @@ export async function runBridgeTool(context: { request: Request }) {
     console.error(`[bridge] ${runId} ${tool} failed:`, error)
     return Response.json({ ok: false, output: "tool call failed" }, { status: 200 })
   }
+}
+
+const MAX_RUN_EXPORT_BODY = Math.ceil(MAX_RUN_OUTPUT_BYTES / 3) * 4 + 2048
+
+export async function runBridgeExport(context: { request: Request }) {
+  const text = await readLimitedText(context.request, MAX_RUN_EXPORT_BODY)
+  if (text === null) return Response.json({ detail: "Output file is too large." }, { status: 413 })
+
+  let body: Record<string, unknown>
+  try {
+    const parsed: unknown = text ? JSON.parse(text) : {}
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return Response.json({ detail: "Invalid output request." }, { status: 400 })
+    }
+    body = parsed as Record<string, unknown>
+  } catch {
+    return Response.json({ detail: "Invalid output request." }, { status: 400 })
+  }
+
+  const runId = typeof body.run_id === "string" ? body.run_id : ""
+  const token = typeof body.token === "string" ? body.token : ""
+  if (!runId || runId.length > 64 || !bridgeTokenOk(runId, token)) {
+    return Response.json({ detail: "Bad bridge credentials." }, { status: 401 })
+  }
+  const entry = bridgeEntry(runId)
+  if (!entry) return Response.json({ detail: "No live run for this export." }, { status: 404 })
+  if (entry.calls >= BRIDGE_MAX_CALLS) {
+    return Response.json({ detail: "Bridge call limit reached for this run." }, { status: 429 })
+  }
+  entry.calls += 1
+
+  let file: ReturnType<typeof parseRunOutput>
+  try {
+    file = parseRunOutput(body.name, body.content)
+  } catch (error) {
+    if (error instanceof RunOutputInputError) return Response.json({ detail: error.message }, { status: error.status })
+    throw error
+  }
+
+  try {
+    const run = await getRun(runId)
+    if (!run) return Response.json({ detail: "Run not found." }, { status: 404 })
+    const output = await saveRunOutput(randomUUID(), runId, run.user_id, file.name, file.content)
+    return Response.json(output)
+  } catch (error) {
+    if (error instanceof RunOutputLimitError) {
+      const tooLarge = error.message.includes("1 MB") || error.message.includes("total output size")
+      return Response.json({ detail: error.message }, { status: tooLarge ? 413 : 429 })
+    }
+    console.error(`[run-export] ${runId} failed:`, error)
+    return Response.json({ detail: "Could not save that output file." }, { status: 503 })
+  }
+}
+
+export async function downloadRunOutput(context: { request: Request; params: { runId: string; fileId: string } }) {
+  const run = await ownedRun(context.request, context.params.runId)
+  if (run instanceof Response) return run
+  const output = await getRunOutput(context.params.fileId, run.id, run.user_id)
+  if (!output) return Response.json({ detail: "Output file not found." }, { status: 404 })
+  const filename = output.name.replace(/["\\\r\n]/g, "_")
+  return new Response(output.content, {
+    headers: {
+      "content-type": "text/plain; charset=utf-8",
+      "content-disposition": `attachment; filename="${filename}"`,
+      "content-length": String(Buffer.byteLength(output.content)),
+      "cache-control": "private, no-store",
+      "x-content-type-options": "nosniff",
+    },
+  })
 }

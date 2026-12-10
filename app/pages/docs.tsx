@@ -1,5 +1,5 @@
 import type { PageMeta } from "../lib/page.ts"
-import { Layout } from "../ui/chrome.tsx"
+import { ContactLine, Layout } from "../ui/chrome.tsx"
 import { DocSpy } from "../ui/doc-spy.tsx"
 
 export const meta: PageMeta = {
@@ -13,6 +13,7 @@ const SECTIONS = [
   ["getting-started", "Getting started"],
   ["goals", "Writing good goals"],
   ["plans", "Plans"],
+  ["tool-controls", "Tool controls and uploads"],
   ["statuses", "Request statuses"],
   ["how-it-runs", "How a request runs"],
   ["connected-apps", "Connected apps"],
@@ -44,6 +45,7 @@ export function DocsPage() {
           email if asked, and open the Console (the "Open Console" button on any page, or Ctrl/⌘+K). Describe a goal,
           review the summary, and press Run.
         </p>
+        <p>To limit abuse, no more than three accounts may be created from the same network in any 24-hour period.</p>
         <p>If you need help, switch the Console to Chat mode and ask.</p>
 
         <h2 id="goals">Writing good goals</h2>
@@ -70,7 +72,7 @@ export function DocsPage() {
           </li>
           <li>
             <b>Free.</b> The core tools: Discord actions, web search, HTTP requests,
-            connected apps (Gmail, Google Calendar, Google Drive and Notion), and a shell in an isolated sandbox. Shell
+            connected apps (Gmail, Google Calendar, Google Drive and Notion), and Code in an isolated sandbox. Shell
             commands are limited to 30 seconds, and the sandbox can only reach package registries and code hosts (npm,
             PyPI, GitHub, Debian and Ubuntu mirrors). No browser automation or deep-research reports, and a daily limit on
             runs (10 per 24 hours by default).
@@ -78,6 +80,23 @@ export function DocsPage() {
         </ul>
         <p>
           You can switch plans any time on the <a href="/plan">plan page</a>.
+        </p>
+
+        <h2 id="tool-controls">Tool controls and uploads</h2>
+        <p>
+          Use the Console's + menu to turn Web search, Code, Browser, Deep research or Subagents off for an individual
+          request. Switched-off tools are omitted from the agent's tool guide and cannot be invoked for that run. Free
+          accounts can use Web search and Code; Browser, Deep research and Subagents are Trial-only.
+        </p>
+        <p>
+          Both plans can attach up to five text files per request. Free allows 1 MB per file and Trial allows 10 MB per
+          file. Files are copied into the run's sandbox for Code to read and are treated as untrusted input. Keep Code
+          enabled when you want the agent to read an attachment.
+        </p>
+        <p>
+          Cowork can also return downloadable UTF-8 text files created in Code. Ask it to create a file and export it
+          with <code>controller-export path/to/file</code>; each run can return up to five files, 1 MB each. Outputs
+          stay with the request and are removed when you delete its history or after 30 days.
         </p>
 
         <h2 id="statuses">Request statuses</h2>
@@ -121,7 +140,9 @@ export function DocsPage() {
           sandbox has open internet access and commands can run for up to 120 seconds, the agent can open pages in a
           headless browser, and it can hand a research question to a deep-research service that returns a cited report
           in a single step. On larger jobs it can also split read-only research across helper agents that report back
-          one summary.
+          one summary. Both plans can attach up to five text files per task: 1 MB per file on Free and 10 MB on Trial.
+          Attachments are copied into the run's sandbox and treated as untrusted input. The agent can return up to five
+          downloadable UTF-8 text files per task, with a 1 MB limit per output file.
         </p>
 
         <h2 id="connected-apps">Connected apps</h2>
@@ -176,6 +197,9 @@ export function DocsPage() {
         <p>
           The chat bubble on every page shows live system status and an AI assistant that answers questions about
           Controller, around the clock.
+        </p>
+        <p>
+          For product or account questions, contact Allen at <ContactLine />.
         </p>
       </div>
 

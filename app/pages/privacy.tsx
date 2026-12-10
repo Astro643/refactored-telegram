@@ -16,7 +16,7 @@ export function PrivacyPage() {
       </div>
 
       <div class="prose">
-        <p class="updated">Last updated: December 3, 2026</p>
+        <p class="updated">Last updated: December 10, 2026</p>
 
         <h2>Who this covers</h2>
         <p>
@@ -30,7 +30,18 @@ export function PrivacyPage() {
           <li>
             <b>Your account.</b> Your email address, your password (stored only as a hash), a display name taken from
             your email, your chosen plan and trial dates, and whether your email is verified. For each signed-in session
-            we also store a session token, the IP address and the browser details it was created from.
+            we store a session token, the IP address and the browser details it was created from.
+          </li>
+          <li>
+            <b>Signup abuse prevention.</b> We store a keyed HMAC of the network IP used to create each account (not the
+            raw address in this counter) to enforce a limit of three new accounts per network in any 24-hour period.
+            The entries are removed by an hourly cleanup after they are 24 hours old, so they may remain for up to about
+            25 hours. They are not tied to an account ID.
+          </li>
+          <li>
+            <b>Short-lived abuse controls.</b> Failed-login, password-reset, verification, connector and other rate-limit
+            counters are held in server memory and expire within minutes or an hour. They are not written to the
+            database.
           </li>
           <li>
             <b>Your requests.</b> The goal you type into the Console and the plan preview drafted from it.
@@ -47,13 +58,20 @@ export function PrivacyPage() {
             web pages open in a headless browser session. Both belong to a single request and are released when it ends.
           </li>
           <li>
-            <b>Console chat.</b> Messages you send in Chat mode are used to write a reply. We do not store them on our
-            servers; the chat history stays in your browser. To limit abuse, the server keeps a short-lived
-            per-account message counter in memory for about a minute.
+            <b>Attached files.</b> Text files you attach are temporarily stored in our database so they can be copied
+            into that request's sandbox. The agent may read them as part of the request.
           </li>
           <li>
-            <b>Sign-up limit.</b> To limit abuse, a keyed hash of your IP address (not the address itself) is stored when
-            an account is created, and used to cap sign-ups per network.
+            <b>Generated files.</b> UTF-8 text files the agent exports from a run are stored with that run so you can
+            download them from the Console.
+          </li>
+          <li>
+            <b>Schedules.</b> If you create a scheduled run, we store its prompt, cadence, time zone and next-run time
+            with your account so it can run on schedule.
+          </li>
+          <li>
+            <b>Console chat.</b> Messages you send in Chat mode are used to write a reply. We do not store them on our
+            servers; the chat history stays in your browser.
           </li>
         </ul>
         <p>
@@ -63,30 +81,42 @@ export function PrivacyPage() {
 
         <h2>How we use it</h2>
         <p>
-          Only to run the Service: to sign you in, to turn your goal into a plan, to carry it out on your server, to show
-          you the result, to send verification and password-reset emails, and to enforce plan limits and prevent abuse.
+          Only to run the Service: to sign you in, to turn your goal into a plan, to carry it out on your server, to run
+          schedules you create, to show you the result, to send verification and password-reset emails, and to enforce
+          plan limits and prevent abuse.
           We do not sell your data, show advertising, or run third-party analytics scripts on the website.
         </p>
 
         <h2>Who it is shared with</h2>
         <ul>
           <li>
-            <b>Self-hosted AI models.</b> Your goal, the plan, and everything in a request's working conversation,
-            including tool outputs such as server information, messages the agent read and web page text, are processed
-            by AI models that run on infrastructure we operate. No third-party AI provider (Google, OpenAI, Anthropic or
-            similar) receives this data.
+            <b>Agent model.</b> Your goal, plan and working conversation, including relevant tool outputs, are sent to
+            our self-hosted model endpoint. All AI models used by the service run on infrastructure we operate; we do
+            not send prompts to third-party AI model providers.
           </li>
           <li>
             <b>Discord.</b> The agent carries out actions on the server you linked through Discord's API. We store the server's ID and name with your account until you disconnect it, and short-lived link codes for up to 10 minutes.
           </li>
           <li>
-            <b>Web search, browsing and HTTP requests.</b> Search queries are sent to DuckDuckGo. When the agent opens a
-            page or makes an HTTP request, the site it contacts receives the request, including any text the agent puts
-            in it, along with our servers' network address. On the Trial plan, pages are opened through Steel's
-            headless browser service.
+            <b>Search and research.</b> Search queries are sent to Exa or Parallel, depending on which keys are
+            configured. Trial/operator searches prefer Exa; Free searches prefer Parallel, but either may use the other
+            when only that provider is configured. Deep-research objectives are sent to Parallel's Task API. Results
+            and reports are returned to the run and may appear in its history.
           </li>
           <li>
-            <b>Sandbox provider.</b> Shell commands run in an isolated environment provided by Modal.
+            <b>Connected apps.</b> If you connect an app, Composio handles the connection and managed authorization.
+            Tool searches, action arguments and the data returned by an action pass through Composio; the selected app
+            provider receives the requests needed to perform that action. Connected-app credentials are managed by
+            Composio rather than stored in our application database.
+          </li>
+          <li>
+            <b>Browsing and HTTP requests.</b> When the agent opens a page or makes an HTTP request, the site it
+            contacts receives the request, including any text the agent puts in it, and our servers' network address.
+            Trial browser sessions are provided through Steel.
+          </li>
+          <li>
+            <b>Sandbox provider.</b> Shell commands run in an isolated environment provided by Modal. If you attach
+            files, their contents are copied into that sandbox for the run.
           </li>
           <li>
             <b>Maileroo.</b> Your email address and the message are sent to our email provider to deliver verification
@@ -110,10 +140,16 @@ export function PrivacyPage() {
         <ul>
           <li>
             Finished requests, including their steps, tool outputs and results, are deleted automatically 30 days after
-            they finish. Requests still running or waiting for your approval are kept until they finish.
+            they finish. Generated files are deleted with their request. Requests still running or waiting for your
+            approval are kept until they finish.
           </li>
           <li>Expired sessions and expired verification and password-reset tokens are deleted automatically.</li>
-          <li>The hashed sign-up counter entries are deleted automatically after 24 hours.</li>
+          <li>
+            Attached files are deleted from upload storage when their run finishes, or after two hours if they have not
+            been used. Copies in a run's sandbox are removed when the sandbox ends.
+          </li>
+          <li>Schedules remain until you delete them or delete your account.</li>
+          <li>Signup-counter HMACs are removed by an hourly cleanup after they are 24 hours old (within about 25 hours).</li>
           <li>Your account details are kept until you delete your account, which you can do yourself in Settings.</li>
           <li>
             Your browser keeps a list of your last 50 requests and your last 40 chat messages in its local
@@ -130,9 +166,12 @@ export function PrivacyPage() {
 
         <h2>Your choices</h2>
         <p>
-          In Settings you can download everything we hold about you as a JSON file, delete your request history,
-          disconnect your Discord server, and delete your account. Deleting your account removes your account
-          details, request history, server connection and sign-in sessions, and cancels anything still running.
+          In Settings you can download the account, Discord connection, schedule, run-history and (when available)
+          connected-app name data we hold about you as a JSON file, download generated files from the Console, delete
+          your request history and its generated files, disconnect your Discord server and connected apps, and delete
+          your account. Deleting your account removes your account details, request history, generated files, schedules,
+          uploads, server connection and sign-in sessions, and removes connected-app authorizations from Composio;
+          anything still running is cancelled first.
           You can also stop all Discord activity at any time by removing the bot from your server. For anything
           Settings does not cover, contact us using the details below. Otherwise request history is removed
           automatically after 30 days.

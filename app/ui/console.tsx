@@ -3,6 +3,7 @@ import type { Handle } from "remix/component"
 
 import { api, reason, store } from "./client.ts"
 import { chatReply } from "../lib/replies.ts"
+import { uploadLimitBytes } from "../lib/upload-limits.ts"
 import { CONSOLE_PATH } from "./paths.ts"
 
 const LABELS: Record<string, string> = {
@@ -22,6 +23,7 @@ const FINAL = new Set(["cancelled", "completed", "failed", "unknown", "stalled"]
 const STORE_KEY = "console_history_v2"
 const CHAT_KEY = "console_chat_v1"
 const MODE_KEY = "console_mode_v1"
+const TOOLS_KEY = "console_tools_off_v1"
 const MAX_CHAT_ITEMS = 40
 const MAX_ITEMS = 50
 const POLL_MS = 1500
@@ -42,6 +44,12 @@ interface RunStep {
   ms?: number
 }
 
+interface RunOutput {
+  id: string
+  name: string
+  size: number
+}
+
 interface OpItem {
   id: string
   prompt: string
@@ -55,6 +63,7 @@ interface OpItem {
   live?: string
   stepsDone?: number
   runSteps?: RunStep[]
+  outputs?: RunOutput[]
 }
 
 const mergeRunStep = (steps: RunStep[] | undefined, next: RunStep): RunStep[] => {
@@ -66,6 +75,34 @@ const mergeRunStep = (steps: RunStep[] | undefined, next: RunStep): RunStep[] =>
 }
 
 type Mode = "chat" | "task"
+
+// Capability toggles in the "+" menu. Everything is on until the person turns it off; the list of switched-off ids
+// travels with each preview request and the server keeps those tools out of the plan. Browser, deep research and
+// subagents are Trial-only; Code maps to sandbox_exec, which is available on Free with server-enforced limits.
+type ToolId = "browser" | "web_search" | "research" | "code" | "subagents"
+const TOOL_ITEMS: { id: ToolId; label: string; trialOnly: boolean; icon: string[] }[] = [
+  { id: "browser", label: "Browser", trialOnly: true, icon: ["M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z", "M3 9.5h18", "M6.5 7.25h.01", "M9 7.25h.01"] },
+  { id: "web_search", label: "Web search", trialOnly: false, icon: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M3 12h18", "M12 3c2.6 2.4 4 5.5 4 9s-1.4 6.6-4 9c-2.6-2.4-4-5.5-4-9s1.4-6.6 4-9z"] },
+  { id: "research", label: "Deep research", trialOnly: true, icon: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M15.8 8.2l-1.9 5.7-5.7 1.9 1.9-5.7z"] },
+  { id: "code", label: "Code", trialOnly: false, icon: ["M8 8l-4 4 4 4", "M16 8l4 4-4 4", "M13.5 6l-3 12"] },
+  { id: "subagents", label: "Subagents", trialOnly: true, icon: ["M12 12v7", "M6 7v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V7", "M6 4.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z", "M18 4.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z", "M12 17.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"] },
+]
+
+interface ConnectorItem {
+  slug: string
+  name: string
+  connected: boolean
+  available: boolean
+}
+interface Attachment {
+  id: string
+  name: string
+  size: number
+}
+const MAX_ATTACH = 5
+const fmtSize = (n: number) =>
+  n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${Math.round(n / (1024 * 1024))} MB`
+const TOOL_IDS = new Set<string>(TOOL_ITEMS.map((t) => t.id))
 
 interface ChatMsg {
   role: "user" | "assistant"
@@ -156,9 +193,123 @@ const paletteStyle = css({
     display: "flex",
     alignItems: "center",
     gap: "12px",
-    padding: "6px 14px 6px 24px",
+    padding: "6px 14px 6px 14px",
     borderBottom: "1px solid var(--border-soft)",
   },
+  "& .cp-plus-wrap": { position: "relative", flex: "none" },
+  "& .cp-plus": {
+    width: "34px",
+    height: "34px",
+    borderRadius: "10px",
+    border: "1px solid var(--border-soft)",
+    padding: 0,
+    cursor: "pointer",
+    display: "grid",
+    placeItems: "center",
+    color: "var(--ink-2)",
+    background: "var(--canvas)",
+    transition: "background .15s ease,color .15s ease,transform .15s ease",
+  },
+  "& .cp-plus svg": { width: "16px", height: "16px", display: "block", transition: "transform .18s ease" },
+  "& .cp-plus:hover, & .cp-plus[aria-expanded=true]": { background: "var(--accent-soft)", color: "var(--ink)" },
+  "& .cp-plus[aria-expanded=true] svg": { transform: "rotate(45deg)" },
+  "@keyframes cp-menu-in": {
+    from: { opacity: "0", transform: "translateY(-4px) scale(.98)" },
+    to: { opacity: "1", transform: "none" },
+  },
+  "& .cp-menu": {
+    position: "absolute",
+    top: "calc(100% + 10px)",
+    left: 0,
+    zIndex: 5,
+    width: "250px",
+    padding: "6px",
+    background: "var(--surface)",
+    border: "1px solid var(--border)",
+    borderRadius: "14px",
+    boxShadow: "0 18px 44px -14px rgba(0,0,0,.28),0 0 0 1px rgba(0,0,0,.03)",
+    transformOrigin: "top left",
+    animation: "cp-menu-in .14s cubic-bezier(.2,.8,.2,1)",
+    letterSpacing: "-.011em",
+  },
+  "& .cp-menu.wide": { width: "300px" },
+  "& .cp-file-input": { display: "none" },
+  "& .cp-conn-list": { maxHeight: "292px", overflowY: "auto", padding: "0 2px" },
+  "& .cp-conn": { display: "flex", alignItems: "center", gap: "11px", padding: "7px 8px", borderRadius: "9px", font: "400 14.5px var(--sans)", color: "var(--ink)" },
+  "& .cp-conn:hover": { background: "#F5F5F5" },
+  "& .cp-conn-ic": {
+    flex: "none",
+    width: "26px",
+    height: "26px",
+    display: "grid",
+    placeItems: "center",
+    borderRadius: "7px",
+    background: "var(--canvas)",
+    border: "1px solid var(--border-soft)",
+    font: "600 12.5px var(--sans)",
+    color: "var(--ink-2)",
+  },
+  "& .cp-conn-name": { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  "& .cp-conn-btn": {
+    flex: "none",
+    padding: "4px 11px",
+    borderRadius: "999px",
+    border: "1px solid var(--border)",
+    font: "500 12.5px var(--sans)",
+    color: "var(--ink)",
+    textDecoration: "none",
+    background: "var(--surface)",
+  },
+  "& .cp-conn-btn:hover": { background: "var(--accent-soft)" },
+  "& .cp-conn-on": { flex: "none", display: "inline-flex", alignItems: "center", gap: "4px", font: "500 12.5px var(--sans)", color: "var(--emerald)" },
+  "& .cp-conn-on svg": { width: "13px", height: "13px" },
+  "& .cp-conn-lock": { flex: "none", font: "500 12px var(--sans)", color: "var(--faint)" },
+  "& .cp-menu-note": { margin: 0, padding: "10px", font: "400 13.5px var(--sans)", color: "var(--muted)" },
+  "& .cp-back svg": { width: "16px", height: "16px" },
+  "& .cp-files": { display: "flex", flexWrap: "wrap", gap: "6px", padding: "8px 14px 0" },
+  "& .cp-file": {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "6px",
+    maxWidth: "100%",
+    padding: "4px 6px 4px 9px",
+    borderRadius: "9px",
+    background: "var(--canvas)",
+    border: "1px solid var(--border-soft)",
+    font: "400 13px var(--sans)",
+    color: "var(--ink-2)",
+  },
+  "& .cp-file.busy": { color: "var(--muted)" },
+  "& .cp-file svg": { flex: "none", width: "14px", height: "14px", color: "var(--muted)" },
+  "& .cp-file-name": { minWidth: 0, maxWidth: "180px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  "& .cp-file-size": { flex: "none", color: "var(--faint)", fontSize: "12px" },
+  "& .cp-file-x": { flex: "none", width: "20px", height: "20px", display: "grid", placeItems: "center", border: 0, padding: 0, borderRadius: "6px", background: "transparent", color: "var(--muted)", cursor: "pointer" },
+  "& .cp-file-x:hover": { background: "var(--accent-soft)", color: "var(--ink)" },
+  "& .cp-file-x svg": { width: "11px", height: "11px", color: "inherit" },
+  "& .cp-menu hr": { margin: "6px 10px", border: 0, borderTop: "1px solid var(--border-soft)" },
+  "& .cp-item": {
+    display: "flex",
+    alignItems: "center",
+    gap: "12px",
+    width: "100%",
+    margin: 0,
+    padding: "10px",
+    font: "400 14.5px var(--sans)",
+    letterSpacing: "inherit",
+    textAlign: "left",
+    textDecoration: "none",
+    color: "var(--ink)",
+    background: "transparent",
+    border: 0,
+    borderRadius: "9px",
+    cursor: "pointer",
+  },
+  "& .cp-item:hover, & .cp-item:focus-visible": { background: "#F5F5F5" },
+  "& .cp-item svg": { flex: "none", width: "18px", height: "18px", color: "var(--muted)" },
+  "& .cp-item span": { flex: 1, minWidth: 0 },
+  "& .cp-item .cp-check": { width: "17px", height: "17px", color: "var(--emerald)", opacity: 0 },
+  "& .cp-item[aria-checked=true] .cp-check": { opacity: 1 },
+  "& .cp-item .cp-chev": { width: "16px", height: "16px", color: "var(--faint)" },
   "& .cp-input": {
     flex: 1,
     minWidth: 0,
@@ -168,7 +319,7 @@ const paletteStyle = css({
     background: "transparent",
     border: 0,
     outline: "none",
-    padding: "16px 0",
+    padding: "16px 0 16px 2px",
   },
   "& .cp-input::placeholder": { color: "var(--faint)" },
   "& .cp-keys": { display: "flex", alignItems: "center", gap: "8px" },
@@ -392,6 +543,19 @@ const paletteStyle = css({
     whiteSpace: "pre-wrap",
     wordBreak: "break-word",
   },
+  "& .cp-output-files": { display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "8px" },
+  "& .cp-output-file": {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "6px",
+    border: "1px solid var(--border)",
+    borderRadius: "999px",
+    padding: "6px 10px",
+    color: "var(--ink-2)",
+    font: "500 12px var(--sans)",
+    textDecoration: "none",
+  },
+  "& .cp-output-file:hover": { background: "var(--canvas)", color: "var(--ink)" },
   "@keyframes cp-pulse": { "0%,100%": { opacity: ".35" }, "50%": { opacity: "1" } },
   "& .cp-live": {
     display: "flex",
@@ -465,6 +629,18 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
   // The signed-in user's plan, captured from the session check when the Console opens. The local
   // template tier needs it for plan-aware replies; until it is known the server path answers instead.
   let userPlan: string | null = null
+  let menuOpen = false
+  let plusBtn: HTMLButtonElement | undefined
+  let toolsOff = new Set<ToolId>()
+  let menuView: "main" | "connectors" = "main"
+  let connectors: { state: "idle" | "loading" | "ready" | "error"; enabled: boolean; items: ConnectorItem[] } = {
+    state: "idle",
+    enabled: true,
+    items: [],
+  }
+  let attachments: Attachment[] = []
+  let uploading = 0
+  let fileInput: HTMLInputElement | undefined
   let codeDraft = ""
   let codeError = ""
   let linking = false
@@ -512,9 +688,90 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     saveChat()
   }
 
+  const saveTools = () => {
+    try {
+      localStorage.setItem(TOOLS_KEY, JSON.stringify([...toolsOff]))
+    } catch {}
+  }
+  const toggleTool = (id: ToolId) => {
+    if (toolsOff.has(id)) toolsOff.delete(id)
+    else toolsOff.add(id)
+    saveTools()
+    refresh()
+  }
+  const loadConnectors = async () => {
+    if (connectors.state === "loading" || connectors.state === "ready") return
+    connectors = { ...connectors, state: "loading" }
+    refresh()
+    try {
+      const r = await api<{ enabled?: boolean; items?: ConnectorItem[] }>("/api/controller/connectors", { signal: handle.signal })
+      connectors = r.ok
+        ? { state: "ready", enabled: r.data.enabled !== false, items: r.data.items ?? [] }
+        : { state: "error", enabled: true, items: connectors.items }
+    } catch {
+      connectors = { state: "error", enabled: true, items: connectors.items }
+    }
+    refresh()
+  }
+  const openConnectors = () => {
+    menuView = "connectors"
+    void loadConnectors()
+    refresh()
+  }
+
+  const attachFiles = async (list: FileList | null) => {
+    const picked = list ? [...list] : []
+    if (fileInput) fileInput.value = ""
+    if (!picked.length) return
+    menuOpen = false
+    const room = MAX_ATTACH - attachments.length - uploading
+    if (room <= 0) {
+      say(`You can attach up to ${MAX_ATTACH} files.`, true)
+      return
+    }
+    const maxFileBytes = uploadLimitBytes(userPlan === "trial" ? "trial" : "free")
+    for (const file of picked.slice(0, room)) {
+      if (file.size > maxFileBytes) {
+        say(`${file.name} is over ${fmtSize(maxFileBytes)}.`, true)
+        continue
+      }
+      uploading++
+      refresh()
+      try {
+        const form = new FormData()
+        form.append("file", file)
+        const r = await api<{ id?: string; name?: string; size?: number }>("/api/controller/uploads", {
+          body: form,
+          timeout: SLOW_API_MS,
+          signal: handle.signal,
+        })
+        if (r.ok && r.data.id) attachments = [...attachments, { id: r.data.id, name: r.data.name || file.name, size: r.data.size ?? file.size }]
+        else say(reason(r, `Could not attach ${file.name}.`), true)
+      } catch {
+        say(`Could not attach ${file.name}.`, true)
+      }
+      uploading--
+    }
+    refresh()
+  }
+  const removeAttachment = (id: string) => {
+    attachments = attachments.filter((file) => file.id !== id)
+    refresh()
+    void api("/api/controller/uploads/delete", { method: "POST", body: { id }, signal: handle.signal }).catch(() => {})
+  }
+
+  const closeMenu = (restoreFocus = false) => {
+    if (!menuOpen) return
+    menuOpen = false
+    menuView = "main"
+    refresh()
+    if (restoreFocus) plusBtn?.focus()
+  }
+
   const setMode = (next: Mode) => {
     if (mode === next) return
     mode = next
+    menuOpen = false
     try {
       localStorage.setItem(MODE_KEY, next)
     } catch {}
@@ -602,6 +859,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
   const close = () => {
     if (!isOpen) return
     isOpen = false
+    menuOpen = false
     document.documentElement.style.overflow = ""
     refresh()
     if (returnTo?.isConnected) returnTo.focus()
@@ -616,7 +874,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     let problem: string | null = null
     try {
       const r = await api<PreviewData>("/api/controller/agent/preview", {
-        body: { prompt, tz: Intl.DateTimeFormat().resolvedOptions().timeZone },
+        body: { prompt, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, off: [...toolsOff], files: attachments.map((file) => file.id) },
         timeout: SLOW_API_MS,
         signal: handle.signal,
       })
@@ -700,6 +958,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
         { id, prompt, ts: Date.now(), status: r.data.status || "processing", note: "" },
       ].slice(-MAX_ITEMS)
       save()
+      attachments = [] // the run now owns them
       const started = items.find((entry) => entry.id === id)
       if (started) watch(started)
       if (fromChat) pushAssistant("Started. Progress and approvals are in the Cowork tab.", true)
@@ -1000,19 +1259,20 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     const now = Date.now()
     const due = items.filter(
       (item) =>
-        !FINAL.has(item.status) &&
+        (!FINAL.has(item.status) || item.outputs === undefined) &&
         now - (polledAt.get(item.id) ?? 0) >= (streams.has(item.id) ? STREAM_SAFETY_POLL_MS : pollDelay(item, now)),
     )
     try {
       await Promise.all(
         due.map(async (item) => {
           polledAt.set(item.id, now)
-          if (now - item.ts > GIVE_UP_MS) return patch(item.id, { status: "stalled" })
+          if (!FINAL.has(item.status) && now - item.ts > GIVE_UP_MS) return patch(item.id, { status: "stalled" })
           try {
             const r = await api<{
               status?: string
               error?: string
               result?: string
+              outputs?: RunOutput[]
               approval?: { approval_token?: string; label?: string; tool?: string }
             }>("/api/controller/agent/status/" + encodeURIComponent(item.id), { signal: handle.signal })
             if (r.status === 401) {
@@ -1022,6 +1282,8 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
             if (r.status === 404) return patch(item.id, { status: "unknown", note: "" })
             if (!r.ok || !r.data.status) return
             const note = r.data.error || r.data.result || ""
+            const outputs = Array.isArray(r.data.outputs) ? r.data.outputs : []
+            const outputsChanged = item.outputs === undefined || JSON.stringify(outputs) !== JSON.stringify(item.outputs)
             const approval =
               r.data.status === "awaiting_approval" && typeof r.data.approval?.approval_token === "string"
                 ? {
@@ -1033,11 +1295,13 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
             if (
               r.data.status !== item.status ||
               note !== item.note ||
+              outputsChanged ||
               approval?.approval_token !== item.approval?.approval_token
             ) {
               patch(item.id, {
                 status: r.data.status,
                 note,
+                outputs,
                 approval,
                 approvalPending: false,
                 ...(FINAL.has(r.data.status) ? { live: "" } : {}),
@@ -1064,6 +1328,8 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
       .map((m) => ({ role: m.role, text: m.text }))
     try {
       if (localStorage.getItem(MODE_KEY) === "task") mode = "task"
+      const saved = JSON.parse(localStorage.getItem(TOOLS_KEY) || "[]")
+      if (Array.isArray(saved)) toolsOff = new Set(saved.filter((id): id is ToolId => typeof id === "string" && TOOL_IDS.has(id)))
     } catch {}
     loaded = true
     refresh()
@@ -1102,7 +1368,8 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
           return
         }
         if (event.key === "Escape") {
-          if (isOpen) close()
+          if (isOpen && menuOpen) closeMenu(true)
+          else if (isOpen) close()
           return
         }
         if (event.key === "Tab" && isOpen && panel) {
@@ -1206,6 +1473,19 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
             </>
           )}
           {item.note ? <div class="cp-note">{item.note}</div> : null}
+          {item.outputs?.length ? (
+            <div class="cp-output-files" aria-label="Downloadable files">
+              {item.outputs.map((file) => (
+                <a
+                  class="cp-output-file"
+                  href={`/api/controller/agent/output/${encodeURIComponent(item.id)}/${encodeURIComponent(file.id)}`}
+                  download={file.name}
+                >
+                  {file.name} <span>{fmtSize(file.size)}</span>
+                </a>
+              ))}
+            </div>
+          ) : null}
         </div>
         <div class="cp-side">
           <span class={"badge s-" + (item.status === "running" ? "processing" : item.status)}>
@@ -1473,6 +1753,9 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     const showInput = mode === "chat" || discordLoaded
     const inputDisabled = mode === "chat" ? chatBusy : busy || Boolean(preview)
     const value = draft().trim()
+    const trial = userPlan === "trial"
+    const canAttach = trial || userPlan === "free"
+    const tools = TOOL_ITEMS.filter((t) => trial || !t.trialOnly)
     return (
       <>
         <div
@@ -1490,9 +1773,14 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
             role="dialog"
             aria-modal="true"
             aria-label="Console"
-            mix={ref((node) => {
-              panel = node
-            })}
+            mix={[
+              ref((node) => {
+                panel = node
+              }),
+              on("click", (event) => {
+                if (menuOpen && event.target instanceof Element && !event.target.closest(".cp-plus-wrap")) closeMenu()
+              }),
+            ]}
           >
             <div class="cp-top">
               <div class="cp-tabs" role="tablist" aria-label="Console mode">
@@ -1531,6 +1819,135 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
                 autoComplete="off"
                 mix={on("submit", (event) => submit(event))}
               >
+                <div class="cp-plus-wrap">
+                  <button
+                    class="cp-plus"
+                    type="button"
+                    aria-label="Tools and connectors"
+                    aria-haspopup="menu"
+                    aria-expanded={menuOpen ? "true" : "false"}
+                    mix={[
+                      ref((node) => {
+                        plusBtn = node
+                      }),
+                      on("click", () => {
+                        menuOpen = !menuOpen
+                        menuView = "main"
+                        // Reloaded each time the menu opens so a connection made meanwhile shows as connected.
+                        if (menuOpen && connectors.state !== "loading") connectors = { ...connectors, state: "idle" }
+                        refresh()
+                      }),
+                    ]}
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M12 5v14M5 12h14" />
+                    </svg>
+                  </button>
+                  {menuOpen ? (
+                    <div class={menuView === "connectors" ? "cp-menu wide" : "cp-menu"} role="menu" aria-label="Tools and connectors">
+                      {menuView === "connectors" ? (
+                        <>
+                          <button class="cp-item cp-back" type="button" mix={on("click", () => { menuView = "main"; refresh() })}>
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                              <path d="M15 6l-6 6 6 6" />
+                            </svg>
+                            <span>Connectors</span>
+                          </button>
+                          <hr />
+                          <div class="cp-conn-list">
+                            {connectors.state === "loading" && !connectors.items.length ? <p class="cp-menu-note">Loading…</p> : null}
+                            {connectors.state === "error" ? <p class="cp-menu-note">Could not load connectors. Try again in a moment.</p> : null}
+                            {connectors.state === "ready" && !connectors.enabled ? <p class="cp-menu-note">Connectors are not available right now.</p> : null}
+                            {connectors.items.map((item) => (
+                              <div class="cp-conn">
+                                <span class="cp-conn-ic" aria-hidden="true">{item.name.slice(0, 1)}</span>
+                                <span class="cp-conn-name">{item.name}</span>
+                                {item.connected ? (
+                                  <span class="cp-conn-on">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                      <path d="M5 12.5l4.5 4.5L19 7.5" />
+                                    </svg>
+                                    {"Connected"}
+                                  </span>
+                                ) : item.available ? (
+                                  <a class="cp-conn-btn" href={"/settings/apps/connect?app=" + encodeURIComponent(item.slug)}>{"Connect"}</a>
+                                ) : (
+                                  <span class="cp-conn-lock">{"Trial"}</span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                          <hr />
+                          <a class="cp-item" role="menuitem" href="/settings?apps=1" mix={on("click", close)}>
+                            <span>Manage connectors</span>
+                            <svg class="cp-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                              <path d="M9 6l6 6-6 6" />
+                            </svg>
+                          </a>
+                        </>
+                      ) : (
+                        <>
+                      <button class="cp-item" type="button" role="menuitem" mix={on("click", openConnectors)}>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0V8zM12 17v4" />
+                        </svg>
+                        <span>Connectors</span>
+                        <svg class="cp-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M9 6l6 6-6 6" />
+                        </svg>
+                      </button>
+                      {canAttach ? (
+                        <button class="cp-item" type="button" role="menuitem" mix={on("click", () => fileInput?.click())}>
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" />
+                          </svg>
+                          <span>Add files</span>
+                        </button>
+                      ) : null}
+                      <hr />
+                      {tools.map((tool) => {
+                        const on_ = !toolsOff.has(tool.id)
+                        return (
+                          <button
+                            class="cp-item"
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={on_ ? "true" : "false"}
+                            mix={on("click", () => toggleTool(tool.id))}
+                          >
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                              {tool.icon.map((d) => (
+                                <path d={d} />
+                              ))}
+                            </svg>
+                            <span>{tool.label}</span>
+                            <svg class="cp-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                              <path d="M5 12.5l4.5 4.5L19 7.5" />
+                            </svg>
+                          </button>
+                        )
+                      })}
+                        </>
+                      )}
+                    </div>
+                  ) : null}
+                  <input
+                    class="cp-file-input"
+                    type="file"
+                    multiple
+                    tabindex={-1}
+                    aria-hidden="true"
+                    accept="text/*,.csv,.tsv,.json,.md,.log,.yaml,.yml,.xml,.sql,.py,.js,.ts,.tsx,.jsx,.html,.css,.sh,.toml,.ini,.txt"
+                    mix={[
+                      ref((node) => {
+                        fileInput = node
+                      }),
+                      on("change", (event) => {
+                        void attachFiles((event.currentTarget as HTMLInputElement).files)
+                      }),
+                    ]}
+                  />
+                </div>
                 <input
                   class="cp-input"
                   type="text"
@@ -1565,6 +1982,26 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
                   </button>
                 </div>
               </form>
+            ) : null}
+            {attachments.length || uploading ? (
+              <div class="cp-files" aria-label="Attached files">
+                {attachments.map((file) => (
+                  <span class="cp-file">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+                      <path d="M14 3v5h5" />
+                    </svg>
+                    <span class="cp-file-name" title={file.name}>{file.name}</span>
+                    <span class="cp-file-size">{fmtSize(file.size)}</span>
+                    <button class="cp-file-x" type="button" aria-label={"Remove " + file.name} mix={on("click", () => removeAttachment(file.id))}>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                        <path d="M6 6l12 12M18 6L6 18" />
+                      </svg>
+                    </button>
+                  </span>
+                ))}
+                {uploading ? <span class="cp-file busy">{"Attaching…"}</span> : null}
+              </div>
             ) : null}
             <p class={hint ? (hintIsError ? "cp-hint on err" : "cp-hint on") : "cp-hint"} role="status">
               {hint}

@@ -1,5 +1,5 @@
 import type { PageMeta } from "../lib/page.ts"
-import { CONSOLE, Layout, PREFETCH } from "../ui/chrome.tsx"
+import { CONSOLE, ContactLine, Layout, PREFETCH } from "../ui/chrome.tsx"
 import { CONSOLE_PATH } from "../ui/paths.ts"
 
 export const meta: PageMeta = {
@@ -31,6 +31,9 @@ export function AboutPage() {
           Controller is that. An agent works out the plan, and a durable run carries it out step by step while you watch
           and approve the risky parts.
         </p>
+        <p>
+          I'm Allen, the independent developer behind Controller. You can reach me at <ContactLine />.
+        </p>
 
         <h2>Safety comes first</h2>
         <p>
@@ -57,8 +60,8 @@ export function AboutPage() {
 
         <h2>What’s next</h2>
         <p>
-          Controller is live. The focus now is reliability — making the agent safer and more predictable — and growing
-          what it can reach: more connected apps, sharper research, and scheduled work that runs while you sleep.
+          Controller is live, including connected apps, research tools and scheduled runs. The ongoing focus is
+          reliability: making the agent safer, clearer and more predictable as it works.
         </p>
       </div>
     </Layout>

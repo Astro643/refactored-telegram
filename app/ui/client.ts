@@ -32,8 +32,9 @@ export async function api<T = Record<string, never>>(path: string, options: ApiO
   const { body, signal, timeout = 15_000 } = options
   const res = await fetch(path, {
     method: options.method ?? (body === undefined ? "GET" : "POST"),
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    // FormData (file uploads) must go out untouched so the browser can set the multipart boundary itself.
+    headers: body === undefined || body instanceof FormData ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
     cache: "no-store",
     signal: anySignal(signal ? [signal, AbortSignal.timeout(timeout)] : [AbortSignal.timeout(timeout)]),
   })

@@ -13,7 +13,7 @@ export const meta: PageMeta = {
 const PARTS = [
   [
     "A dedicated agent per request",
-    "Every request gets its own AI agent. It drafts a plan for you to review, then works step by step, reading each result before choosing the next. All models are self-hosted, so no third-party AI provider sees your data.",
+    "Every request gets its own AI agent. It drafts a plan for you to review, then works step by step, reading each result before choosing the next. The default agent model runs on our Modal-hosted endpoint; see the Privacy Policy for how model and tool providers may process request data.",
   ],
   [
     "Durable runs",

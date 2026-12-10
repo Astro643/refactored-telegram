@@ -5,6 +5,7 @@ import {
   modalExec,
   modalFindRunning,
   modalTerminate,
+  modalWriteFile,
 } from "./box-modal.ts"
 import { addSandboxSeconds, sandboxSecondsToday } from "./db.ts"
 import { kvDel, kvGet, kvSet } from "./store.ts"
@@ -141,6 +142,21 @@ export async function execInRunBox(
   } finally {
     if (plan !== "operator") void addSandboxSeconds(userId, Math.max(1, Math.ceil((Date.now() - started) / 1000))).catch(() => {})
   }
+}
+
+// Copies the person's attached text files into the run's sandbox (creating it if needed). Returns the paths that were
+// written. The files live only as long as the box does.
+export async function putFilesInBox(
+  runId: string,
+  files: { path: string; content: string }[],
+  opts?: BoxOptions,
+): Promise<string[]> {
+  const box = await getOrCreateBox(runId, opts)
+  const written: string[] = []
+  for (const file of files) {
+    if (await modalWriteFile(box.sandbox, file.path, file.content).catch(() => false)) written.push(file.path)
+  }
+  return written
 }
 
 // The run is over: remove its sandbox.

@@ -270,6 +270,9 @@ export default createController(routes, {
     async agentStatus(context) {
       return serverActions.getStatus(context)
     },
+    async agentOutput(context) {
+      return serverActions.downloadRunOutput(context)
+    },
     async agentStream(context) {
       return serverActions.streamRun(context)
     },
@@ -290,6 +293,18 @@ export default createController(routes, {
     },
     async runBridge(context) {
       return serverActions.runBridgeTool(context)
+    },
+    async runExport(context) {
+      return serverActions.runBridgeExport(context)
+    },
+    async connectorsList(context) {
+      return serverActions.connectorsList(context)
+    },
+    async uploadsCreate(context) {
+      return serverActions.uploadsCreate(context)
+    },
+    async uploadsDelete(context) {
+      return serverActions.uploadsDelete(context)
     },
     async discordStatus(context) {
       return serverActions.discordStatus(context)
@@ -401,8 +416,7 @@ export default createController(routes, {
           )
         }
       } catch (error) {
-        // If the limiter table is unavailable, don't block signups — log and continue.
-        console.error("[auth] signup ip check failed:", error)
+        console.error("[auth] signup IP check failed:", error)
       }
       try {
         const result = await auth.api.signUpEmail({
@@ -413,7 +427,7 @@ export default createController(routes, {
         try {
           await recordSignupIp(ip)
         } catch (error) {
-          console.error("[auth] signup ip record failed:", error)
+          console.error("[auth] signup IP record failed:", error)
         }
         // Carry the session cookie forward; plan selection (and the
         // verification email) happens next.

@@ -31,8 +31,10 @@ Single Remix 3.3.0 app: marketing site + Console overlay + agent backend
   Pool (`pool` in `app/lib/db.ts`), `dash()` infra plugin for analytics. Email verification is sent after
   plan selection (Maileroo, `app/lib/mail.ts`) and enforced on the Console address + API.
   `MAILEROO_API_KEY`/`MAILEROO_FROM` are required: `server.ts` calls `assertMailConfigured()` and crashes at startup without them; `/forgot` + `/reset-password`
-  handle password resets via emailed links. Signup is rate-limited to 3/IP/24h
-  (`signup_attempts` table; only an HMAC of the IP is stored and rows are purged after 24h). Login/signup/plan/verify/forgot are native form
+  handle password resets via emailed links. Signup is rate-limited to 3 accounts per network per 24 hours
+  (`signup_attempts`; only an HMAC of the IP is stored, purged after 24 hours). Login attempts and password resets
+  are also rate-limited by IP and email.
+  Login/signup/plan/verify/forgot are native form
   posts parsed with `remix/data-schema/experimental/form` (`app/lib/forms.ts`, the only file that touches that
   experimental export; failures restore the typed email but never a password); handler mounted at `/api/auth/*` in `server.ts`.
 - Tiers (`app/lib/tier.ts`): trial = full access for 30 days (`trialEndsAt`,
@@ -42,6 +44,12 @@ Single Remix 3.3.0 app: marketing site + Console overlay + agent backend
   `runner.ts`), `FREE_RUNS_PER_DAY` cap (default 10). `/plan` allows
   switching anytime; `expireTrials()` (hourly, in `purge`) nulls expired trial
   plans so users re-choose — trial shows grayed out after use.
+- Console tool controls and attachments (`ui/console.tsx`): Free exposes Web search and Code
+  (`sandbox_exec`, limited to 30 seconds and restricted egress); Trial also exposes Browser,
+  Deep research and Subagents. Both plans can attach up to five text files per task, 1 MB each
+  on Free and 10 MB on Trial. Uploads are stored in `run_uploads` until claimed, copied into the
+  run sandbox before its first step, and removed at run completion or after two hours; Free
+  sandboxes retain restricted egress.
 - Scheduled Cowork runs: typing a cadence ("every day at 9am: …", "every friday at 5pm …") in
   preview creates a `schedules` row instead of a plan (`app/lib/schedules.ts` parses it
   deterministically — never the model). `sweepSchedules()` (`app/lib/scheduler.ts`) runs every
@@ -134,7 +142,7 @@ Single Remix 3.3.0 app: marketing site + Console overlay + agent backend
   RETURNING`, DDL). `db.migrate()` is not used on purpose: its runner takes a session-level advisory lock, which
   transaction pooling cannot keep on one backend, so `initDb` is idempotent DDL. Better Auth's tables are queried with
   raw SQL (reserved word `"user"`, camelCase columns) — `app/lib/db.ts`
-  (`runs`, Better Auth tables, `goal_kv`, `signup_attempts`) and
+  (`runs`, Better Auth tables, `goal_kv`, `signup_attempts`, `run_uploads`) and
   `app/lib/store.ts` (kv). `purgeStale()` runs hourly + at boot: expired
   sessions/verification rows and finished runs older than 30 days.
 - Execution: one Modal Sandbox per run (`app/lib/box.ts`; the `modal` npm SDK lives in
@@ -232,19 +240,6 @@ not query the database because Prisma Postgres bills per query).
   The in-memory `SandboxGate` (`lib/sandbox-gate.ts`) remains for tests.
 
 ## Future work (noted, not built)
-- Per-run capability toggles: at the plan-preview step let the user switch tool groups off
-  (web search/research, sandbox_browse, sandbox_exec, discord_*, composio_*, http_request).
-  Defaults all on; runner refuses disallowed tools in-band AND agentToolGuide subtracts them
-  from the prompt (same pattern as plan filtering); HELPER_TOOLS intersects the run's set.
-  Compose with plan scope — a run can only narrow, never widen. Filter fastlane plan steps at
-  preview so disallowed tools never reach the queue.
-- File attachments: user attaches files at preview/run; v1 = upload into the run's Modal
-  sandbox (e.g. /uploads/) so sandbox_exec/browse can read them — no new storage infra, files
-  die with the box. Scope: Trial first (Free exec is egress-locked anyway), text formats only,
-  ~5MB cap, contents count as tainted/untrusted like web pages. Needs: upload endpoint +
-  temp storage before sandbox exists (preview precedes box creation — decide lifecycle),
-  manifest injected into the prompt ("files: x.csv at /uploads/x.csv"), UI attach control.
-  Pairs with capability toggles (uploads pointless if exec/browse are off).
 - Sandbox tools possibly Trial-only (sandbox_exec/browse gated to full-access plans) — revisit
   if Free egress/exec abuse or cost becomes a problem; today Free gets exec with a 30s cap and
   registry-only egress.

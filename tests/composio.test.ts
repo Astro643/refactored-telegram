@@ -82,6 +82,21 @@ describe("connected apps in the rest of the rules", () => {
     // The Discord closing paragraph still comes last.
     assert.ok(agentToolGuide({ composio: true }).trimEnd().endsWith("Prefer read-only tools before making changes."))
   })
+
+  it("shows Free users Code and Web search but not Trial-only Browser or Deep research", () => {
+    const guide = agentToolGuide({ plan: "free" })
+    assert.ok(guide.includes("- sandbox_exec:"))
+    assert.ok(guide.includes("- sandbox_web_search:"))
+    assert.equal(guide.includes("- sandbox_browse:"), false)
+    assert.equal(guide.includes("- sandbox_research:"), false)
+  })
+
+  it("omits switched-off tools from the guide while keeping enabled tools", () => {
+    const guide = agentToolGuide({ without: ["sandbox_exec", "sandbox_web_search"] })
+    assert.equal(guide.includes("- sandbox_exec:"), false)
+    assert.equal(guide.includes("- sandbox_web_search:"), false)
+    assert.ok(guide.includes("- sandbox_browse:"))
+  })
 })
 
 describe("approval card for connected apps", () => {

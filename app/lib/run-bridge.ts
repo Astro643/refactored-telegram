@@ -1,18 +1,18 @@
 // Run bridge: lets a sandbox_exec script call the run's READ-ONLY tools from inside the
-// box ("code-as-action"). The model writes one script that loops over lookups instead of
-// spending a model turn per call; the script reaches back through `controller-call`, a
-// helper installed into the sandbox on first exec.
+// box ("code-as-action") and separately export bounded text files. The model writes one
+// script that loops over lookups instead of spending a model turn per call; helpers are
+// installed into the sandbox on first exec.
 //
 // Security shape:
-// - Only PARALLEL_SAFE_TOOLS are reachable — pure reads that can never need approval, so
-//   nothing a script does bypasses the human-approval path for writes.
+// - controller-call exposes only PARALLEL_SAFE_TOOLS — pure reads that can never need
+//   approval. File exports use a separate endpoint with per-run count and size limits.
 // - Auth is a per-run HMAC token (derived from BETTER_AUTH_SECRET, stable across restarts
 //   so a reaped-and-recreated box keeps working). It is baked into the helper file inside
 //   the box — the same trust level as the commands the run already executes there.
 // - The executor is the run's own `execute` closure, so guild scoping, plan tier checks
 //   (PREMIUM_TOOLS), and per-call tool validation all still apply.
-// - Calls are capped per run; untrusted results (Discord reads, web search) taint the run
-//   exactly as if the model had called them directly.
+// - Read-tool calls are capped per run; untrusted results (Discord reads, web search) taint
+//   the run exactly as if the model had called them directly.
 // - In-memory registry: like the Steel gate, the bridge lives in this process. If the run
 //   is not on this instance the endpoint answers 404 and scripts degrade to plain shell.
 
@@ -99,6 +99,7 @@ export function bridgeEnsurePrefix(runId: string): string {
   if (!base) return "";
   const config = JSON.stringify({
     url: `${base}/api/internal/run-tool`,
+    export_url: `${base}/api/internal/run-export`,
     run_id: runId,
     token: bridgeToken(runId),
   });
@@ -123,6 +124,38 @@ fetch(cfg.url, {
   })
   .catch((e) => { console.error("controller-call:", e.message); process.exit(1); });
 `;
+  const exporter = `#!/usr/bin/env node
+"use strict";
+const fs = require("node:fs");
+const path = require("node:path");
+const cfg = JSON.parse(fs.readFileSync("/opt/controller-bridge.json", "utf8"));
+const file = process.argv[2];
+if (!file) { console.error("usage: controller-export <text-file>"); process.exit(2); }
+let content;
+try {
+  const stat = fs.statSync(file);
+  if (!stat.isFile()) { console.error("controller-export: expected a regular file"); process.exit(1); }
+  if (stat.size > 1048576) { console.error("controller-export: each file must be 1 MB or smaller"); process.exit(1); }
+  content = fs.readFileSync(file);
+}
+catch (e) { console.error("controller-export:", e.message); process.exit(1); }
+fetch(cfg.export_url, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({
+    run_id: cfg.run_id,
+    token: cfg.token,
+    name: path.basename(file),
+    content: content.toString("base64"),
+  }),
+})
+  .then(async (r) => {
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { console.error("controller-export:", j.detail || ("HTTP " + r.status)); process.exit(1); }
+    process.stdout.write("Saved downloadable file: " + j.name + " (" + j.size + " bytes)\\n");
+  })
+  .catch((e) => { console.error("controller-export:", e.message); process.exit(1); });
+`;
   const install = [
     `mkdir -p /opt`,
     `cat > /opt/controller-bridge.json <<'BRIDGE_JSON'`,
@@ -132,6 +165,10 @@ fetch(cfg.url, {
     helper.trimEnd(),
     `BRIDGE_JS`,
     `chmod +x /usr/local/bin/controller-call`,
+    `cat > /usr/local/bin/controller-export <<'EXPORT_JS'`,
+    exporter.trimEnd(),
+    `EXPORT_JS`,
+    `chmod +x /usr/local/bin/controller-export`,
   ].join("\n");
-  return `command -v controller-call >/dev/null 2>&1 || { ${install}\n}; `;
+  return `command -v controller-call >/dev/null 2>&1 && command -v controller-export >/dev/null 2>&1 || { ${install}\n}; `;
 }

@@ -1,7 +1,16 @@
 import * as assert from "remix/assert"
 import { describe, it } from "remix/test"
 
-import { parseAgentPlanInput, parseAgentTurn, type AgentTodos } from "../app/lib/agent.ts"
+import {
+  offToolsUsed,
+  parseAgentPlanInput,
+  parseAgentTurn,
+  parsePlanFiles,
+  parseToolsOff,
+  safeUploadName,
+  uploadPath,
+  type AgentTodos,
+} from "../app/lib/agent.ts"
 
 const TOOL_CALL = { tool: "discord_list_channels", label: "List channels", arguments: {} }
 
@@ -131,5 +140,69 @@ describe("parseAgentPlanInput memory fields", () => {
     assert.equal(parseAgentPlanInput({ ...PLAN, prompt: "" }), null)
     assert.equal(parseAgentPlanInput({ ...PLAN, steps: [] }), null)
     assert.equal(parseAgentPlanInput({ ...PLAN, steps: [{ tool: "bogus", label: "x", arguments: {} }] }), null)
+  })
+})
+
+describe("Console tool toggles", () => {
+  it("keeps only known tool ids and drops duplicates", () => {
+    assert.deepEqual(parseToolsOff(["browser", "nope", "browser", 3, "web_search"]), ["browser", "web_search"])
+    assert.deepEqual(parseToolsOff("browser"), [])
+    assert.deepEqual(parseToolsOff(undefined), [])
+  })
+
+  it("reports which switched-off tools a plan still uses", () => {
+    const steps = [{ tool: "sandbox_web_search" }, { tool: "sandbox_browse" }]
+    assert.deepEqual(offToolsUsed(steps, ["web_search", "research"]), ["Web search"])
+    assert.deepEqual(offToolsUsed(steps, []), [])
+    assert.deepEqual(offToolsUsed(steps, undefined), [])
+  })
+})
+
+describe("Code and Subagents toggles", () => {
+  it("accepts the two new ids", () => {
+    assert.deepEqual(parseToolsOff(["code", "subagents", "bogus"]), ["code", "subagents"])
+  })
+
+  it("flags a plan that still runs code after Code was switched off", () => {
+    const steps = [{ tool: "sandbox_exec" }]
+    assert.deepEqual(offToolsUsed(steps, ["code"]), ["Code"])
+    assert.deepEqual(offToolsUsed(steps, ["subagents"]), [])
+  })
+
+  it("keeps the switched-off list and attached files on a plan that is sent back", () => {
+    const id = "123e4567-e89b-12d3-a456-426614174000"
+    const plan = parseAgentPlanInput({
+      type: "plan",
+      prompt: "summarise my file",
+      summary: "Read the file",
+      steps: [{ tool: "sandbox_exec", label: "Read", arguments: { command: "cat /uploads/a.csv" } }],
+      off: ["subagents", "nope"],
+      files: [{ id, name: "a.csv" }],
+    })
+    assert.deepEqual(plan?.off, ["subagents"])
+    assert.deepEqual(plan?.files, [{ id, name: "a.csv" }])
+  })
+})
+
+describe("attached file names", () => {
+  it("reduces a name to a plain file name", () => {
+    assert.equal(safeUploadName("../../etc/passwd"), "passwd")
+    assert.equal(safeUploadName("C:\\Users\\me\\notes final.txt"), "notes final.txt")
+    assert.equal(safeUploadName(".hidden"), "hidden")
+    assert.equal(safeUploadName("a;rm -rf *.csv"), "a_rm -rf _.csv")
+    assert.equal(safeUploadName("///"), "file.txt")
+    assert.equal(uploadPath("x.csv"), "/uploads/x.csv")
+  })
+
+  it("drops entries without a real id and caps the count", () => {
+    const id = (n: number) => `123e4567-e89b-12d3-a456-42661417400${n}`
+    const files = parsePlanFiles([
+      { id: "not-an-id", name: "a.txt" },
+      { id: id(1), name: 5 },
+      ...[0, 1, 2, 3, 4, 5, 6].map((n) => ({ id: id(n), name: `f${n}.txt` })),
+    ])
+    assert.equal(files?.length, 5)
+    assert.equal(parsePlanFiles("x"), undefined)
+    assert.equal(parsePlanFiles([]), undefined)
   })
 })

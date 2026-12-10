@@ -104,18 +104,17 @@ export function Layout(handle: Handle<LayoutProps>) {
 }
 
 export function ContactLine() {
-  return () => {
-    if (supportMail && supportHref) {
-      return (
+  return () => (
+    <>
+      <a href={"mailto:" + supportMail}>{supportMail}</a>
+      {" · "}
+      <a href="https://github.com/Astro643">GitHub (@Astro643)</a>
+      {supportHref ? (
         <>
-          <a href={"mailto:" + supportMail}>{supportMail}</a>
-          {" or "}
-          <a href={supportHref}>our Discord server</a>
+          {" · "}
+          <a href={supportHref}>Discord support server</a>
         </>
-      )
-    }
-    if (supportMail) return <a href={"mailto:" + supportMail}>{supportMail}</a>
-    if (supportHref) return <a href={supportHref}>our Discord server</a>
-    return <span>please contact whoever operates this bot for your server.</span>
-  }
+      ) : null}
+    </>
+  )
 }
