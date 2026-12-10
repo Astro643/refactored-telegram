@@ -1,5 +1,4 @@
-// The apps the Console's "+" menu offers first: the ones most people connect. They are Composio toolkit slugs; the
-// list is a little longer than the 20 shown so that a slug Composio does not carry can drop out without leaving a gap.
+// The apps the Console shows first: the ones most people connect. They are Composio toolkit slugs.
 export const COMMON_CONNECTORS: { slug: string; name: string }[] = [
   { slug: "gmail", name: "Gmail" },
   { slug: "googlecalendar", name: "Google Calendar" },
@@ -27,29 +26,43 @@ export const COMMON_CONNECTORS: { slug: string; name: string }[] = [
   { slug: "figma", name: "Figma" },
 ]
 
-export const CONNECTORS_SHOWN = 20
-
 export interface ConnectorRow {
   slug: string
   name: string
   connected: boolean
+  common: boolean
+  noAuth: boolean
   // False when the person's plan cannot connect this app (Free is limited to a short list).
   available: boolean
 }
 
-// Pure so it can be tested: which of the common apps to show, given what Composio carries (null = unknown), what the
-// plan may connect (null = everything) and what the person already has connected.
+// Pure so it can be tested: common apps come first in curated order, then the rest of the catalog alphabetically.
 export function pickConnectors(opts: {
-  catalog: ReadonlySet<string> | null
+  catalog: readonly { slug: string; name: string; noAuth?: boolean }[] | null
   scope: readonly string[] | null
   connected: ReadonlySet<string>
 }): ConnectorRow[] {
-  return COMMON_CONNECTORS.filter((app) => !opts.catalog || opts.catalog.has(app.slug))
-    .slice(0, CONNECTORS_SHOWN)
-    .map((app) => ({
-      slug: app.slug,
+  const catalog: readonly { slug: string; name: string; noAuth?: boolean }[] = opts.catalog?.length ? opts.catalog : COMMON_CONNECTORS
+  const bySlug = new Map(catalog.map((app) => [app.slug.toLowerCase(), app]))
+  const commonSlugs = new Set(COMMON_CONNECTORS.map((app) => app.slug))
+  const common = COMMON_CONNECTORS.flatMap((app) => {
+    const entry = bySlug.get(app.slug)
+    return entry ? [entry] : []
+  })
+  const more = catalog
+    .filter((app) => !commonSlugs.has(app.slug.toLowerCase()))
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name))
+  const allowed = opts.scope === null ? null : new Set(opts.scope.map((slug) => slug.toLowerCase()))
+  return [...common, ...more].map((app) => {
+    const slug = app.slug.toLowerCase()
+    return {
+      slug,
       name: app.name,
-      connected: opts.connected.has(app.slug),
-      available: opts.scope === null || opts.scope.includes(app.slug),
-    }))
+      connected: opts.connected.has(slug),
+      common: commonSlugs.has(slug),
+      noAuth: app.noAuth === true,
+      available: allowed === null || allowed.has(slug),
+    }
+  })
 }

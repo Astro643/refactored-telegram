@@ -17,6 +17,25 @@ export function AnnouncementsPage() {
 
       <div class="prose">
         <h2>
+          A new drawer for sessions and connectors <span class="ann-tag">Live</span>
+        </h2>
+        <p class="updated">December 2026</p>
+        <p>
+          Hover the handle at the lower-left edge to open the workspace drawer. It brings Automations, recent Cowork
+          sessions, and a searchable connector catalog together, with commonly used connectors listed first. Each
+          Cowork run is saved as its own session, so you can reopen a previous run or start a fresh one.
+        </p>
+
+        <h2>
+          Chat is now Ask <span class="ann-tag">Live</span>
+        </h2>
+        <p class="updated">December 2026</p>
+        <p>
+          The Console's Chat tab is now called <strong>Ask</strong>: a clearer place to ask questions and talk through
+          a task. Cowork remains the place to review a plan and run work.
+        </p>
+
+        <h2>
           Task is now Cowork <span class="ann-tag">Live</span>
         </h2>
         <p class="updated">December 2026</p>

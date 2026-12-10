@@ -193,11 +193,7 @@ export function DocsPage() {
           not instructions, but AI can still be fooled, so read every approval prompt before you press Approve.
         </p>
 
-        <h2 id="support">Support and status</h2>
-        <p>
-          The chat bubble on every page shows live system status and an AI assistant that answers questions about
-          Controller, around the clock.
-        </p>
+        <h2 id="support">Support</h2>
         <p>
           For product or account questions, contact Allen at <ContactLine />.
         </p>

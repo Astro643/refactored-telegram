@@ -27,6 +27,7 @@ import {
   discordLinkFor,
   getRun,
   getRunOutput,
+  listRecentRunSessions,
   listRunOutputs,
   listSchedulesFor,
   RunOutputLimitError,
@@ -388,11 +389,11 @@ export async function connectorsList(context: { request: Request }) {
   try {
     const composio = await import("../lib/composio.ts")
     const scope = composioScope(kind)
-    // Only a full-catalog plan needs the catalog (to drop slugs Composio does not carry); a fixed list is already vetted.
-    const catalog = scope === null ? new Set((await composio.toolkitCatalog().catch(() => [])).map((entry) => entry.slug)) : null
+    // Load the full catalog for search; the common apps stay at the top and the rest are sorted by name.
+    const catalog = await composio.toolkitCatalog().catch(() => [])
     const connections = await composio.listConnections(actor.id, scope).catch(() => [])
     const items = pickConnectors({
-      catalog: catalog && catalog.size ? catalog : null,
+      catalog: catalog.length ? catalog : null,
       scope,
       connected: new Set(connections.map((connection) => connection.toolkit.toLowerCase())),
     })
@@ -400,6 +401,19 @@ export async function connectorsList(context: { request: Request }) {
   } catch (error) {
     console.error("connectors list failed:", error)
     return Response.json({ enabled: false, items: [] })
+  }
+}
+
+export async function sessionsList(context: { request: Request }) {
+  const actor = await actorOrDeny(context.request)
+  if (actor instanceof Response) return actor
+  if (actor === "agent") return Response.json({ sessions: [] }, { headers: { "cache-control": "no-store" } })
+  try {
+    const sessions = await listRecentRunSessions(actor.id)
+    return Response.json({ sessions }, { headers: { "cache-control": "no-store" } })
+  } catch (error) {
+    console.error("sessions list failed:", error)
+    return Response.json({ detail: "Could not load sessions right now." }, { status: 503, headers: { "cache-control": "no-store" } })
   }
 }
 

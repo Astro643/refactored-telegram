@@ -419,6 +419,29 @@ export async function listResumableRuns() {
   return (await db.findMany(runs, { where: inList(runs.status, ACTIVE_STATUSES) })) as unknown as RunRow[]
 }
 
+export async function listRecentRunSessions(userId: string, limit = 50) {
+  const rows = await select<{
+    id: string
+    prompt: string
+    status: string
+    kind: string
+    created_at: Date | string
+  }>(sql`
+    SELECT id, prompt, status, kind, created_at
+    FROM runs
+    WHERE user_id = ${userId}
+    ORDER BY created_at DESC
+    LIMIT ${limit}
+  `)
+  return rows.map((row) => ({
+    id: row.id,
+    prompt: row.prompt,
+    status: row.status,
+    kind: row.kind,
+    ts: new Date(row.created_at).getTime(),
+  }))
+}
+
 // updateMany rather than update: update() throws when the row is gone, and a run purged mid-flight should not
 // crash the runner.
 export async function saveRunState(id: string, state: unknown) {

@@ -285,6 +285,9 @@ export default createController(routes, {
     async consoleChat(context) {
       return serverActions.consoleChat(context)
     },
+    async sessionsList(context) {
+      return serverActions.sessionsList(context)
+    },
     async schedulesList(context) {
       return serverActions.schedulesList(context)
     },

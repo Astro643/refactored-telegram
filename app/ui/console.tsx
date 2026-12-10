@@ -92,7 +92,16 @@ interface ConnectorItem {
   slug: string
   name: string
   connected: boolean
+  common: boolean
+  noAuth: boolean
   available: boolean
+}
+interface RunSession {
+  id: string
+  prompt: string
+  status: string
+  kind: string
+  ts: number
 }
 interface Attachment {
   id: string
@@ -235,6 +244,20 @@ const paletteStyle = css({
   "& .cp-menu.wide": { width: "300px" },
   "& .cp-file-input": { display: "none" },
   "& .cp-conn-list": { maxHeight: "292px", overflowY: "auto", padding: "0 2px" },
+  "& .cp-conn-search": {
+    width: "100%",
+    margin: "2px 0 8px",
+    padding: "8px 10px",
+    color: "var(--ink)",
+    background: "var(--canvas)",
+    border: "1px solid var(--border-soft)",
+    borderRadius: "8px",
+    outline: "none",
+    font: "400 12.5px var(--sans)",
+  },
+  "& .cp-conn-search::placeholder": { color: "var(--faint)" },
+  "& .cp-conn-group": { margin: "8px 8px 3px", color: "var(--faint)", font: "500 10px var(--sans)", textTransform: "uppercase", letterSpacing: ".08em" },
+  "& .cp-conn-empty": { margin: 0, padding: "10px", color: "var(--faint)", font: "400 12px var(--sans)" },
   "& .cp-conn": { display: "flex", alignItems: "center", gap: "11px", padding: "7px 8px", borderRadius: "9px", font: "400 14.5px var(--sans)", color: "var(--ink)" },
   "& .cp-conn:hover": { background: "#F5F5F5" },
   "& .cp-conn-ic": {
@@ -518,6 +541,7 @@ const paletteStyle = css({
     animation: "rise .3s cubic-bezier(.2,.7,.2,1) backwards",
   },
   "& .cp-row:hover": { background: "#F5F5F5" },
+  "& .cp-row.selected": { background: "var(--canvas)", outline: "1px solid var(--border-soft)" },
   "& .cp-prompt": {
     fontSize: "15px",
     lineHeight: 1.45,
@@ -596,6 +620,162 @@ const paletteStyle = css({
   },
 })
 
+const drawerStyle = css({
+  position: "fixed",
+  top: 0,
+  left: 0,
+  zIndex: 110,
+  width: "min(360px,100vw)",
+  height: "100dvh",
+  pointerEvents: "none",
+  "&.open": { pointerEvents: "auto" },
+  "& .cp-drawer-edge": {
+    position: "fixed",
+    bottom: "22px",
+    left: 0,
+    width: "20px",
+    height: "56px",
+    display: "grid",
+    placeItems: "center",
+    padding: 0,
+    color: "var(--muted)",
+    background: "var(--surface)",
+    border: "1px solid var(--border)",
+    borderLeft: 0,
+    borderRadius: "0 12px 12px 0",
+    boxShadow: "0 4px 18px rgba(0,0,0,.12)",
+    opacity: ".4",
+    cursor: "pointer",
+    pointerEvents: "auto",
+    transition: "opacity .15s ease,transform .15s ease",
+  },
+  "& .cp-drawer-edge:hover, & .cp-drawer-edge:focus-visible": { width: "28px", opacity: "1", color: "var(--ink)" },
+  "& .cp-drawer-edge svg": { width: "14px", height: "14px" },
+  "&.open .cp-drawer-edge": { opacity: 0, pointerEvents: "none" },
+  "& .cp-drawer-panel": {
+    position: "absolute",
+    inset: "0 auto 0 0",
+    width: "min(340px,calc(100vw - 24px))",
+    height: "100%",
+    display: "flex",
+    flexDirection: "column",
+    background: "var(--surface)",
+    borderRight: "1px solid var(--border)",
+    boxShadow: "16px 0 48px rgba(0,0,0,.14)",
+    transform: "translateX(-102%)",
+    visibility: "hidden",
+    transition: "transform .2s ease,visibility 0s linear .2s",
+    letterSpacing: "-.011em",
+  },
+  "&.open .cp-drawer-panel": { transform: "translateX(0)", visibility: "visible", transitionDelay: "0s" },
+  "& .cp-drawer-head": {
+    flex: "none",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "12px",
+    padding: "18px 16px 14px",
+    borderBottom: "1px solid var(--border-soft)",
+  },
+  "& .cp-drawer-title": { margin: 0, font: "600 15px var(--sans)", color: "var(--ink)" },
+  "& .cp-drawer-close": {
+    width: "30px",
+    height: "30px",
+    display: "grid",
+    placeItems: "center",
+    color: "var(--muted)",
+    background: "transparent",
+    border: 0,
+    borderRadius: "8px",
+    cursor: "pointer",
+  },
+  "& .cp-drawer-close:hover": { background: "var(--canvas)", color: "var(--ink)" },
+  "& .cp-drawer-close svg": { width: "16px", height: "16px" },
+  "& .cp-drawer-content": { flex: 1, minHeight: 0, overflowY: "auto", padding: "12px 10px 24px" },
+  "& .cp-drawer-new": {
+    width: "100%",
+    display: "flex",
+    alignItems: "center",
+    gap: "10px",
+    padding: "11px 12px",
+    color: "var(--ink)",
+    background: "var(--surface)",
+    border: "1px solid var(--border)",
+    borderRadius: "10px",
+    font: "500 14px var(--sans)",
+    textAlign: "left",
+    cursor: "pointer",
+  },
+  "& .cp-drawer-new:hover": { background: "var(--canvas)" },
+  "& .cp-drawer-new:disabled, & .cp-drawer-row:disabled": { opacity: ".55", cursor: "not-allowed" },
+  "& .cp-drawer-new svg": { width: "17px", height: "17px", color: "var(--muted)" },
+  "& .cp-drawer-note": { margin: "8px 3px 14px", color: "var(--faint)", font: "400 12px/1.5 var(--sans)" },
+  "& .cp-drawer-search": {
+    width: "100%",
+    margin: "4px 0 12px",
+    padding: "10px 12px",
+    color: "var(--ink)",
+    background: "var(--canvas)",
+    border: "1px solid var(--border-soft)",
+    borderRadius: "9px",
+    outline: "none",
+    font: "400 13px var(--sans)",
+  },
+  "& .cp-drawer-search:focus": { borderColor: "var(--border)" },
+  "& .cp-drawer-search::placeholder": { color: "var(--faint)" },
+  "& .cp-drawer-section": { marginTop: "14px" },
+  "& .cp-drawer-section-head": {
+    width: "100%",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "10px",
+    padding: "9px 8px",
+    color: "var(--ink-2)",
+    background: "transparent",
+    border: 0,
+    borderRadius: "8px",
+    font: "500 12px var(--sans)",
+    textAlign: "left",
+    cursor: "pointer",
+  },
+  "& .cp-drawer-section-head:hover": { background: "var(--canvas)" },
+  "& .cp-drawer-count": { color: "var(--faint)", font: "500 11px var(--mono)" },
+  "& .cp-drawer-group": { margin: "5px 8px 4px", color: "var(--faint)", font: "500 10px var(--sans)", textTransform: "uppercase", letterSpacing: ".08em" },
+  "& .cp-drawer-row": {
+    width: "100%",
+    minWidth: 0,
+    display: "flex",
+    alignItems: "center",
+    gap: "9px",
+    padding: "8px",
+    color: "var(--ink-2)",
+    background: "transparent",
+    border: 0,
+    borderRadius: "8px",
+    font: "400 13px var(--sans)",
+    textAlign: "left",
+    textDecoration: "none",
+    cursor: "pointer",
+  },
+  "& .cp-drawer-row:hover, & .cp-drawer-row.selected": { background: "var(--canvas)", color: "var(--ink)" },
+  "& .cp-drawer-row svg": { flex: "none", width: "15px", height: "15px", color: "var(--muted)" },
+  "& .cp-drawer-row-label": { minWidth: 0, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  "& .cp-drawer-row-meta": { flex: "none", color: "var(--faint)", font: "400 10px var(--mono)" },
+  "& .cp-drawer-row-label small": { display: "block", marginTop: "3px", font: "400 10px/1.4 var(--sans)", color: "var(--faint)" },
+  "& .cp-drawer-row .op-cancel": { padding: "5px 8px", fontSize: "11px" },
+  "& .cp-drawer-status": { margin: "5px 8px", color: "var(--faint)", font: "400 12px/1.5 var(--sans)" },
+  "& .cp-drawer-empty": { margin: "6px 8px 10px", color: "var(--faint)", font: "400 12px/1.5 var(--sans)" },
+  "& .cp-drawer-connector": { padding: "7px 8px" },
+  "& .cp-drawer-connector .cp-conn-name": { fontSize: "12.5px" },
+  "& .cp-drawer-bottom": { padding: "10px 8px 0", borderTop: "1px solid var(--border-soft)" },
+  "& .cp-drawer-bottom a": { color: "var(--muted)", font: "500 12px var(--sans)", textDecoration: "none" },
+  "& .cp-drawer-bottom a:hover": { color: "var(--ink)" },
+  "@media (max-width:640px)": {
+    "& .cp-drawer-panel": { width: "min(320px,calc(100vw - 24px))" },
+  },
+})
+
 
 export const Console = clientEntry(import.meta.url, function Console(handle: Handle) {
   let items: OpItem[] = []
@@ -625,7 +805,13 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
   let discordLoaded = false
   let discordFailed = false
   let schedules: ScheduleItem[] = []
+  let automationsOpen = false
   const cancellingSchedules = new Set<string>()
+  let runSessions: RunSession[] = []
+  let sessionsState: "idle" | "loading" | "ready" | "error" = "idle"
+  let selectedSessionId = ""
+  let drawerOpen = false
+  let drawerSearch = ""
   // The signed-in user's plan, captured from the session check when the Console opens. The local
   // template tier needs it for plan-aware replies; until it is known the server path answers instead.
   let userPlan: string | null = null
@@ -810,6 +996,41 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     }
   }
 
+  const loadRunSessions = async (force = false) => {
+    if (sessionsState === "loading" || (!force && sessionsState === "ready")) return
+    sessionsState = "loading"
+    refresh()
+    try {
+      const r = await api<{ sessions?: RunSession[] }>("/api/controller/sessions", { signal: handle.signal })
+      if (!r.ok) {
+        sessionsState = "error"
+      } else {
+        runSessions = r.data.sessions ?? []
+        sessionsState = "ready"
+      }
+    } catch {
+      sessionsState = "error"
+    } finally {
+      if (!handle.signal.aborted) refresh()
+    }
+  }
+
+  const openDrawer = () => {
+    if (!drawerOpen) {
+      drawerOpen = true
+      refresh()
+    }
+    void loadConnectors()
+    void loadSchedules()
+    void loadRunSessions()
+  }
+
+  const closeDrawer = () => {
+    if (!drawerOpen) return
+    drawerOpen = false
+    refresh()
+  }
+
   const deleteSchedule = async (id: string) => {
     if (cancellingSchedules.has(id)) return
     cancellingSchedules.add(id)
@@ -864,6 +1085,39 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     refresh()
     if (returnTo?.isConnected) returnTo.focus()
     returnTo = null
+  }
+
+  const startNewSession = () => {
+    if (busy || chatBusy || uploading) return
+    selectedSessionId = ""
+    preview = undefined
+    previewPrompt = ""
+    taskDraft = ""
+    drawerOpen = false
+    setMode("task")
+    setDraft("")
+    if (!isOpen) open()
+    else {
+      refresh()
+      setTimeout(focusInput, 30)
+    }
+  }
+
+  const createAutomation = () => {
+    if (busy || chatBusy || uploading) return
+    selectedSessionId = ""
+    preview = undefined
+    previewPrompt = ""
+    taskDraft = ""
+    drawerOpen = false
+    setMode("task")
+    setDraft("")
+    say('To schedule a task, start with “every day at 9am:” or “every Monday at 9am:”.')
+    if (!isOpen) open()
+    else {
+      refresh()
+      setTimeout(focusInput, 30)
+    }
   }
 
   // Returns null on success, otherwise the text to show the person (an error or a clarifying question).
@@ -957,6 +1211,12 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
         ...items,
         { id, prompt, ts: Date.now(), status: r.data.status || "processing", note: "" },
       ].slice(-MAX_ITEMS)
+      selectedSessionId = id
+      runSessions = [
+        { id, prompt, status: r.data.status || "processing", kind: "agent", ts: items[items.length - 1]?.ts ?? Date.now() },
+        ...runSessions.filter((session) => session.id !== id),
+      ].slice(0, MAX_ITEMS)
+      sessionsState = "ready"
       save()
       attachments = [] // the run now owns them
       const started = items.find((entry) => entry.id === id)
@@ -1320,6 +1580,41 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     }
   }
 
+  const scrollToSession = (id: string, attempt = 0) => {
+    const row = document.getElementById("run-session-" + id)
+    if (row) {
+      row.scrollIntoView({ block: "nearest" })
+      return
+    }
+    if (attempt < 20 && !handle.signal.aborted) setTimeout(() => scrollToSession(id, attempt + 1), 50)
+  }
+
+  const openRunSession = (session: RunSession) => {
+    if (busy) return
+    const existing = items.find((item) => item.id === session.id)
+    const item = existing
+      ? { ...existing, prompt: session.prompt, ts: session.ts, status: session.status }
+      : {
+          id: session.id,
+          prompt: session.prompt,
+          ts: session.ts,
+          status: session.status,
+          note: "",
+        }
+    items = [...items.filter((entry) => entry.id !== session.id), item].sort((a, b) => a.ts - b.ts).slice(-MAX_ITEMS)
+    selectedSessionId = session.id
+    preview = undefined
+    previewPrompt = ""
+    drawerOpen = false
+    setMode("task")
+    save()
+    refresh()
+    if (!isOpen) open()
+    setTimeout(() => scrollToSession(session.id), 40)
+    watch(item)
+    void poll()
+  }
+
   handle.queueTask(() => {
     items = store.load<OpItem>(STORE_KEY).filter((item) => item && typeof item.id === "string" && typeof item.prompt === "string")
     messages = store
@@ -1368,7 +1663,8 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
           return
         }
         if (event.key === "Escape") {
-          if (isOpen && menuOpen) closeMenu(true)
+          if (drawerOpen) closeDrawer()
+          else if (isOpen && menuOpen) closeMenu(true)
           else if (isOpen) close()
           return
         }
@@ -1405,7 +1701,12 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
       const live = !FINAL.has(item.status)
       const inlineApproval = live && item.status === "awaiting_approval" && !!item.runSteps?.some((s) => s.state === "waiting")
       return (
-      <article key={item.id} class={FINAL.has(item.status) ? "cp-row" : "cp-row is-live"}>
+      <article
+        key={item.id}
+        id={"run-session-" + item.id}
+        aria-current={selectedSessionId === item.id ? "true" : undefined}
+        class={(FINAL.has(item.status) ? "cp-row" : "cp-row is-live") + (selectedSessionId === item.id ? " selected" : "")}
+      >
         <div>
           {live ? (
             <div class="run-trace cp-trace">
@@ -1749,6 +2050,66 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     )
   }
 
+  const connectorRow = (item: ConnectorItem, inDrawer = false) => (
+    <div key={item.slug} class={inDrawer ? "cp-conn cp-drawer-connector" : "cp-conn"}>
+      <span class="cp-conn-ic" aria-hidden="true">{item.name.slice(0, 1)}</span>
+      <span class="cp-conn-name">{item.name}</span>
+      {item.connected ? (
+        <span class="cp-conn-on">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 12.5l4.5 4.5L19 7.5" />
+          </svg>
+          Connected
+        </span>
+      ) : !item.available ? (
+        <span class="cp-conn-lock">Trial</span>
+      ) : item.noAuth ? (
+        <span class="cp-conn-lock">No sign-in</span>
+      ) : (
+        <a
+          class="cp-conn-btn"
+          href={"/settings/apps/connect?app=" + encodeURIComponent(item.slug)}
+          mix={on("click", closeDrawer)}
+        >
+          Connect
+        </a>
+      )}
+    </div>
+  )
+
+  const connectorDirectory = (inDrawer = false) => {
+    const query = drawerSearch.trim().toLowerCase()
+    const matches = connectors.items.filter((item) => !query || item.name.toLowerCase().includes(query) || item.slug.includes(query))
+    const common = matches.filter((item) => item.common)
+    const more = matches.filter((item) => !item.common)
+    return (
+      <>
+        {connectors.state === "loading" && !connectors.items.length ? <p class={inDrawer ? "cp-drawer-status" : "cp-menu-note"}>Loading connectors…</p> : null}
+        {connectors.state === "error" ? <p class={inDrawer ? "cp-drawer-status" : "cp-menu-note"}>Could not load connectors. Try again in a moment.</p> : null}
+        {connectors.state === "ready" && !connectors.enabled ? <p class={inDrawer ? "cp-drawer-status" : "cp-menu-note"}>Connectors are not available right now.</p> : null}
+        {connectors.enabled ? (
+          <>
+            {common.length ? (
+              <>
+                <p class={inDrawer ? "cp-drawer-group" : "cp-conn-group"}>Common</p>
+                {common.map((item) => connectorRow(item, inDrawer))}
+              </>
+            ) : null}
+            {more.length ? (
+              <>
+                <p class={inDrawer ? "cp-drawer-group" : "cp-conn-group"}>More connectors</p>
+                {more.map((item) => connectorRow(item, inDrawer))}
+              </>
+            ) : null}
+            {!matches.length && connectors.state === "ready" ? (
+              <p class={inDrawer ? "cp-drawer-empty" : "cp-conn-empty"}>{query ? "No matching connectors." : "No connectors available."}</p>
+            ) : null}
+          </>
+        ) : null}
+      </>
+    )
+  }
+
   return () => {
     const needsAttention = items.some((item) => item.status === "awaiting_approval")
     const showInput = mode === "chat" || discordLoaded
@@ -1757,8 +2118,146 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     const trial = userPlan === "trial"
     const canAttach = trial || userPlan === "free"
     const tools = TOOL_ITEMS.filter((t) => trial || !t.trialOnly)
+    const search = drawerSearch.trim().toLowerCase()
+    const visibleSessions = runSessions.filter((session) => !search || session.prompt.toLowerCase().includes(search))
     return (
       <>
+        <aside
+          class={drawerOpen ? "cp-drawer-shell open" : "cp-drawer-shell"}
+          aria-label="Workspace drawer"
+          mix={[
+            drawerStyle,
+            on("pointerenter", (event) => {
+              if (event.pointerType === "mouse") openDrawer()
+            }),
+            on("pointerleave", closeDrawer),
+            on("focusout", (event) => {
+              const next = event.relatedTarget
+              if (!(next instanceof Node) || !event.currentTarget.contains(next)) closeDrawer()
+            }),
+          ]}
+        >
+          <button
+            class="cp-drawer-edge"
+            type="button"
+            aria-label="Open workspace menu"
+            aria-expanded={drawerOpen ? "true" : "false"}
+            title="Workspace"
+            mix={[on("focus", openDrawer), on("click", openDrawer)]}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 5l7 7-7 7" />
+            </svg>
+          </button>
+          <nav class="cp-drawer-panel" aria-label="Workspace" aria-hidden={!drawerOpen ? "true" : undefined}>
+            <div class="cp-drawer-head">
+              <p class="cp-drawer-title">Workspace</p>
+              <button class="cp-drawer-close" type="button" aria-label="Close workspace menu" mix={on("click", closeDrawer)}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                  <path d="M6 6l12 12M18 6L6 18" />
+                </svg>
+              </button>
+            </div>
+            <div class="cp-drawer-content">
+              <button class="cp-drawer-new" type="button" disabled={busy || chatBusy || uploading > 0} mix={on("click", startNewSession)}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+                New session
+              </button>
+              <p class="cp-drawer-note">Each Cowork run is saved as its own session. Start a new one for a fresh task; earlier runs stay below.</p>
+              <input
+                class="cp-drawer-search"
+                type="search"
+                placeholder="Search connectors and sessions"
+                aria-label="Search connectors and sessions"
+                value={drawerSearch}
+                mix={on("input", (event) => {
+                  drawerSearch = event.currentTarget.value
+                  refresh()
+                })}
+              />
+
+              <section class="cp-drawer-section" aria-label="Automations">
+                <button
+                  class="cp-drawer-section-head"
+                  type="button"
+                  aria-expanded={automationsOpen ? "true" : "false"}
+                  mix={on("click", () => {
+                    automationsOpen = !automationsOpen
+                    if (automationsOpen) void loadSchedules()
+                    refresh()
+                  })}
+                >
+                  <span>Automations</span>
+                  <span class="cp-drawer-count">{schedules.length}</span>
+                </button>
+                {automationsOpen ? (
+                  <>
+                    {!schedules.length ? <p class="cp-drawer-empty">No scheduled automations yet.</p> : null}
+                    {schedules.map((schedule) => (
+                      <div class="cp-drawer-row" key={schedule.id}>
+                        <span class="cp-drawer-row-label" title={schedule.prompt}>
+                          {schedule.prompt}
+                          <small class="cp-drawer-row-meta">{scheduleWhen(schedule)} · next {new Date(schedule.next_run_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</small>
+                        </span>
+                        <button
+                          class="op-cancel"
+                          type="button"
+                          disabled={cancellingSchedules.has(schedule.id)}
+                          aria-label={"Cancel automation: " + schedule.prompt}
+                          mix={on("click", () => deleteSchedule(schedule.id))}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ))}
+                    <button class="cp-drawer-row" type="button" disabled={busy || chatBusy || uploading > 0} mix={on("click", createAutomation)}>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                        <path d="M12 5v14M5 12h14" />
+                      </svg>
+                      <span class="cp-drawer-row-label">Schedule a task in Cowork</span>
+                    </button>
+                  </>
+                ) : null}
+              </section>
+
+              <section class="cp-drawer-section" aria-label="Connectors">
+                <p class="cp-drawer-section-head">Connectors</p>
+                {connectorDirectory(true)}
+              </section>
+
+              <section class="cp-drawer-section" aria-label="Sessions">
+                <p class="cp-drawer-section-head">Sessions <span class="cp-drawer-count">{runSessions.length}</span></p>
+                {sessionsState === "loading" ? <p class="cp-drawer-status">Loading sessions…</p> : null}
+                {sessionsState === "error" ? <p class="cp-drawer-status">Could not load sessions. Reopen the drawer to retry.</p> : null}
+                {sessionsState === "ready" && !visibleSessions.length ? (
+                  <p class="cp-drawer-empty">{search ? "No matching sessions." : "Your Cowork runs will appear here."}</p>
+                ) : null}
+                {visibleSessions.map((session) => (
+                  <button
+                    key={session.id}
+                    class={selectedSessionId === session.id ? "cp-drawer-row selected" : "cp-drawer-row"}
+                    type="button"
+                    title={session.prompt}
+                    disabled={busy}
+                    aria-current={selectedSessionId === session.id ? "true" : undefined}
+                    mix={on("click", () => openRunSession(session))}
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M4 5h16v14H4zM8 9h8M8 13h5" />
+                    </svg>
+                    <span class="cp-drawer-row-label">{session.prompt}</span>
+                    <span class="cp-drawer-row-meta">{stamp(session.ts)}</span>
+                  </button>
+                ))}
+              </section>
+              <div class="cp-drawer-bottom">
+                <a href="/settings?apps=1" mix={on("click", closeDrawer)}>Manage connectors</a>
+              </div>
+            </div>
+          </nav>
+        </aside>
         <div
           class={isOpen ? "cp open" : "cp"}
           aria-hidden={isOpen ? undefined : "true"}
@@ -1855,28 +2354,19 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
                             <span>Connectors</span>
                           </button>
                           <hr />
+                          <input
+                            class="cp-conn-search"
+                            type="search"
+                            placeholder="Search connectors"
+                            aria-label="Search connectors"
+                            value={drawerSearch}
+                            mix={on("input", (event) => {
+                              drawerSearch = event.currentTarget.value
+                              refresh()
+                            })}
+                          />
                           <div class="cp-conn-list">
-                            {connectors.state === "loading" && !connectors.items.length ? <p class="cp-menu-note">Loading…</p> : null}
-                            {connectors.state === "error" ? <p class="cp-menu-note">Could not load connectors. Try again in a moment.</p> : null}
-                            {connectors.state === "ready" && !connectors.enabled ? <p class="cp-menu-note">Connectors are not available right now.</p> : null}
-                            {connectors.items.map((item) => (
-                              <div class="cp-conn">
-                                <span class="cp-conn-ic" aria-hidden="true">{item.name.slice(0, 1)}</span>
-                                <span class="cp-conn-name">{item.name}</span>
-                                {item.connected ? (
-                                  <span class="cp-conn-on">
-                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                      <path d="M5 12.5l4.5 4.5L19 7.5" />
-                                    </svg>
-                                    {"Connected"}
-                                  </span>
-                                ) : item.available ? (
-                                  <a class="cp-conn-btn" href={"/settings/apps/connect?app=" + encodeURIComponent(item.slug)}>{"Connect"}</a>
-                                ) : (
-                                  <span class="cp-conn-lock">{"Trial"}</span>
-                                )}
-                              </div>
-                            ))}
+                            {connectorDirectory()}
                           </div>
                           <hr />
                           <a class="cp-item" role="menuitem" href="/settings?apps=1" mix={on("click", close)}>

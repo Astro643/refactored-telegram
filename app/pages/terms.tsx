@@ -76,13 +76,6 @@ export function TermsPage() {
           correctly. They can fail, and you remain responsible for what you approve and run.
         </p>
 
-        <h2>AI support</h2>
-        <p>
-          Support in the chat widget is answered by an AI assistant (with a backup assistant if it is down), not by
-          people. If both are unavailable, support is temporarily down. Its answers can be incomplete or wrong, so verify
-          anything important yourself. The assistant cannot see or change your server.
-        </p>
-
         <h2>Availability</h2>
         <p>
           The Service is provided "as is" and "as available". It may be interrupted, changed or discontinued, and it

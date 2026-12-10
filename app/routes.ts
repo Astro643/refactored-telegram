@@ -10,6 +10,7 @@ export const routes = route({
   agentCancel: "/api/controller/agent/cancel/:id",
   agentApprove: "/api/controller/agent/approve/:id",
   consoleChat: "/api/controller/chat",
+  sessionsList: get("/api/controller/sessions"),
   schedulesList: get("/api/controller/schedules"),
   schedulesDelete: post("/api/controller/schedules/delete"),
   connectorsList: get("/api/controller/connectors"),
