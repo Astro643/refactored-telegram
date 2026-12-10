@@ -625,10 +625,11 @@ const drawerStyle = css({
   top: 0,
   left: 0,
   zIndex: 110,
-  width: "min(360px,100vw)",
+  width: "16px",
   height: "100dvh",
-  pointerEvents: "none",
-  "&.open": { pointerEvents: "auto" },
+  pointerEvents: "auto",
+  transition: "width .2s ease",
+  "&.open": { width: "min(360px,100vw)" },
   "& .cp-drawer-edge": {
     position: "fixed",
     bottom: "22px",
@@ -2127,10 +2128,8 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
           aria-label="Workspace drawer"
           mix={[
             drawerStyle,
-            on("pointerenter", (event) => {
-              if (event.pointerType === "mouse") openDrawer()
-            }),
-            on("pointerleave", closeDrawer),
+            on("mouseenter", openDrawer),
+            on("mouseleave", closeDrawer),
             on("focusout", (event) => {
               const next = event.relatedTarget
               if (!(next instanceof Node) || !event.currentTarget.contains(next)) closeDrawer()
@@ -2144,9 +2143,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
             aria-expanded={drawerOpen ? "true" : "false"}
             title="Workspace"
             mix={[
-              on("pointerenter", (event) => {
-                if (event.pointerType === "mouse") openDrawer()
-              }),
+              on("mouseenter", openDrawer),
               on("focus", openDrawer),
               on("click", openDrawer),
             ]}
