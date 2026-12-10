@@ -2143,7 +2143,13 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
             aria-label="Open workspace menu"
             aria-expanded={drawerOpen ? "true" : "false"}
             title="Workspace"
-            mix={[on("focus", openDrawer), on("click", openDrawer)]}
+            mix={[
+              on("pointerenter", (event) => {
+                if (event.pointerType === "mouse") openDrawer()
+              }),
+              on("focus", openDrawer),
+              on("click", openDrawer),
+            ]}
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M9 5l7 7-7 7" />
