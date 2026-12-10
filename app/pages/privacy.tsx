@@ -70,8 +70,8 @@ export function PrivacyPage() {
             with your account so it can run on schedule.
           </li>
           <li>
-            <b>Console chat.</b> Messages you send in Chat mode are used to write a reply. We do not store them on our
-            servers; the chat history stays in your browser.
+            <b>Console Ask mode.</b> Messages you send in Ask mode are used to write a reply. We do not store them on
+            our servers; the conversation history stays in your browser.
           </li>
         </ul>
         <p>

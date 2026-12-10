@@ -1792,7 +1792,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
                   aria-selected={mode === "chat" ? "true" : "false"}
                   mix={on("click", () => setMode("chat"))}
                 >
-                  Chat
+                  Ask
                 </button>
                 <button
                   class="cp-tab"

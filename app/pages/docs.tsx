@@ -46,7 +46,7 @@ export function DocsPage() {
           review the summary, and press Run.
         </p>
         <p>To limit abuse, no more than three accounts may be created from the same network in any 24-hour period.</p>
-        <p>If you need help, switch the Console to Chat mode and ask.</p>
+        <p>If you need help, switch the Console to Ask and send your question.</p>
 
         <h2 id="goals">Writing good goals</h2>
         <p>Write the goal the way you would tell a person. A few habits get better plans:</p>

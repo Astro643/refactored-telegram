@@ -21,7 +21,7 @@ export function AnnouncementsPage() {
         </h2>
         <p class="updated">December 2026</p>
         <p>
-          The Task tab has been renamed <strong>Cowork</strong>. Same two modes — Chat for talking, Cowork for
+          The Task tab has been renamed <strong>Cowork</strong>. Same two modes — Ask for questions and conversation, Cowork for
           describing work — with a name that says what it does: you and the agent working side by side. Nothing
           about how runs, plans, or approvals work has changed.
         </p>
@@ -91,7 +91,7 @@ export function AnnouncementsPage() {
         </h2>
         <p class="updated">November 2026</p>
         <p>
-          The Console is an overlay on every page — open it from any page or with Ctrl/⌘+K. Chat is for
+          The Console is an overlay on every page — open it from any page or with Ctrl/⌘+K. Ask is for
           questions and conversation; the task tab (now Cowork) is where you describe work, review the plan the agent
           drafts, and press Run.
         </p>
