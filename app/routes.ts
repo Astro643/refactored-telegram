@@ -16,6 +16,7 @@ export const routes = route({
   uploadsCreate: post("/api/controller/uploads"),
   uploadsDelete: post("/api/controller/uploads/delete"),
   discordStatus: get("/api/controller/discord"),
+  verificationStatus: get("/api/controller/verification-status"),
   discordLink: post("/api/controller/discord/link"),
   discordUnlink: post("/api/controller/discord/unlink"),
   discordInteractions: post("/api/discord/interactions"),

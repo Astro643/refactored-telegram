@@ -1615,11 +1615,12 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
 
   const connectView = () => (
     <div class="cp-connect">
-      <h3>Connect your Discord server</h3>
+      <h3>Discord is optional</h3>
+      <p>Use Web Search, Code, and file uploads without connecting a server. Link Discord only for Discord tasks.</p>
       {discord.configured ? (
         <>
           <p>
-            Run <code>/link</code> in your server and enter the code the bot gives you.
+            To connect, run <code>/link</code> in your server and enter the code the bot gives you.
           </p>
           <form
             class="cp-code-form"

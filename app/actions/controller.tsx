@@ -309,6 +309,19 @@ export default createController(routes, {
     async discordStatus(context) {
       return serverActions.discordStatus(context)
     },
+    async verificationStatus(context) {
+      const user = await requireUser(context.request)
+      if (!user) {
+        return Response.json(
+          { detail: "Authentication required." },
+          { status: 401, headers: { "cache-control": "no-store" } },
+        )
+      }
+      return Response.json(
+        { verified: !verificationRequired() || user.emailVerified === true },
+        { headers: { "cache-control": "no-store" } },
+      )
+    },
     async discordLink(context) {
       return serverActions.discordLink(context)
     },
